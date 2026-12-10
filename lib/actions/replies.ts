@@ -69,19 +69,25 @@ async function candidatesFromSearch(pillars: string[], already: Set<string>): Pr
     try {
       for (const p of await exaPosts(`popular post by a developer about ${pillar}`, { hours: 20, max: 15 })) {
         // Replies to replies and link-only posts make poor reply targets.
-        if (already.has(p.id) || mine.has(p.id) || found.has(p.id) || p.text.startsWith("@") || p.text.length < 40) continue;
+        if (already.has(p.id) || mine.has(p.id) || found.has(p.id)) continue;
         found.set(p.id, { handle: p.handle, id: p.id, text: p.text, ageH: p.ageH });
       }
     } catch (e) {
       await log("replies", `exa search failed for "${pillar}": ${e instanceof Error ? e.message : e}`, { level: "warn" });
     }
   }
-  const list = [...found.values()].slice(0, 40);
-  await Promise.all(
-    list.map(async (c) => {
-      c.likes = (await publicCounts(c.id).catch(() => null))?.likes ?? 0;
-    }),
-  );
+  // Search snippets of x.com pages are often page chrome: read the real text through the embed
+  // endpoint (free), which also drops deleted and protected posts.
+  const list = (
+    await Promise.all(
+      [...found.values()].slice(0, 40).map(async (c) => {
+        const tw = await fetchTweet(`https://x.com/i/status/${c.id}`).catch(() => null);
+        if (!tw || tw.text.length < 40 || tw.text.startsWith("@")) return null;
+        const likes = (await publicCounts(c.id).catch(() => null))?.likes ?? 0;
+        return { ...c, handle: tw.handle || c.handle, text: tw.text, likes };
+      }),
+    )
+  ).filter((c): c is Candidate & { likes: number } => c !== null);
   // Viral first: likes per hour since posting. A smart reply in the first hours of a fast-rising post
   // is seen by everyone who opens it later.
   const velocity = (c: Candidate) => (c.likes ?? 0) / Math.max(1, c.ageH);
@@ -125,7 +131,7 @@ export async function generateReplySuggestions(): Promise<number> {
 }
 
 /** Whether fresh posts can be found without the X API. */
-export const canSearchPosts = () => !!optionalEnv("EXA_API_KEY");
+export const canSearchPosts = () => !!(optionalEnv("EXA_API_KEY") || optionalEnv("TAVILY_API_KEY"));
 
 /** Replies use the same creative voice as posts, plus the author's work facts (replies are where experience shows). */
 const replyContext = () => writerContext(true);

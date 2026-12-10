@@ -155,11 +155,14 @@ describe("trends and search", () => {
 
   it("parses posts found through Exa", async () => {
     process.env.EXA_API_KEY = "k";
-    const { exaPosts } = await import("@/lib/research/exa");
+    const { exaPosts, postedAt } = await import("@/lib/research/exa");
+    const freshId = ((BigInt(Date.now() - 2 * 36e5 - 1288834974657) << BigInt(22)) + BigInt(5)).toString();
+    expect(Math.abs(postedAt(freshId).getTime() - (Date.now() - 2 * 36e5))).toBeLessThan(1000);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       Response.json({
         results: [
-          { url: "https://x.com/someone/status/1999", text: "Bun 2 just dropped and the install times are wild", publishedDate: new Date().toISOString() },
+          { url: `https://x.com/someone/status/${freshId}`, text: "Bun 2 just dropped and the install times are wild" },
+          { url: "https://x.com/old/status/20", text: "from 2006" },
           { url: "https://example.com/not-a-post", text: "nope" },
         ],
       }),
@@ -167,8 +170,8 @@ describe("trends and search", () => {
     const posts = await exaPosts("bun");
     delete process.env.EXA_API_KEY;
     expect(posts).toHaveLength(1);
-    expect(posts[0]).toMatchObject({ handle: "someone", id: "1999" });
-    expect(posts[0].ageH).toBeLessThan(1);
+    expect(posts[0]).toMatchObject({ handle: "someone", id: freshId });
+    expect(posts[0].ageH).toBeCloseTo(2, 1);
   });
 });
 
