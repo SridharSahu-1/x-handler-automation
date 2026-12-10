@@ -1,5 +1,7 @@
 export type RawTrend = { source: string; title: string; url: string; summary?: string; points: number; ageHours: number };
 
+import { clip } from "../text";
+
 const UA = { "user-agent": "x-handler/0.1 (personal dev account assistant)" };
 const hoursSince = (d: Date | number | string) => (Date.now() - new Date(d).getTime()) / 36e5;
 
@@ -53,7 +55,7 @@ export async function reddit(): Promise<RawTrend[]> {
           source: `reddit/${s}`,
           title: c.data.title,
           url: c.data.url.startsWith("https://www.reddit.com") ? c.data.url : `https://www.reddit.com${c.data.permalink}`,
-          summary: c.data.selftext?.slice(0, 300),
+          summary: c.data.selftext ? clip(c.data.selftext, 300) : undefined,
           points: c.data.ups,
           ageHours: hoursSince(c.data.created_utc * 1000),
         });
@@ -92,4 +94,60 @@ export async function lobsters(): Promise<RawTrend[]> {
   }));
 }
 
-export const ALL_SOURCES = { hackerNews, githubTrending, reddit, devto, lobsters };
+const decodeXml = (t: string) =>
+  t.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
+
+/**
+ * What's trending on X right now, from trends24.in (a public mirror of X's trend lists; no X account
+ * or API involved). Only the latest hour's list per country. Most entries aren't about tech: the
+ * relevance scorer drops those, and the ones left (an outage, a launch, a big AI story) are exactly
+ * what the account should jump on.
+ */
+export async function xTrends(): Promise<RawTrend[]> {
+  const out: RawTrend[] = [];
+  for (const [place, label] of [["united-states", "US"], ["india", "India"]] as const) {
+    const res = await fetch(`https://trends24.in/${place}/`, { headers: { "user-agent": BROWSER_UA } });
+    if (!res.ok) continue;
+    const html = await res.text();
+    const firstList = html.match(/<ol class=trend-card__list>([\s\S]*?)<\/ol>/)?.[1] ?? "";
+    const names = [...firstList.matchAll(/class=trend-link>([^<]+)</g)].map((m) => decodeXml(m[1])).slice(0, 25);
+    names.forEach((name, rank) =>
+      out.push({
+        source: "x",
+        title: name,
+        url: `https://x.com/search?q=${encodeURIComponent(name)}`,
+        summary: `Trending on X (${label}) right now, #${rank + 1}`,
+        points: 25 - rank,
+        ageHours: 1,
+      }),
+    );
+  }
+  return out;
+}
+
+/** Google's daily search trends (US), each with the news story behind it. */
+export async function googleTrends(): Promise<RawTrend[]> {
+  const res = await fetch("https://trends.google.com/trending/rss?geo=US", { headers: { "user-agent": BROWSER_UA } });
+  if (!res.ok) return [];
+  const xml = await res.text();
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m, rank) => {
+    const tag = (name: string) => decodeXml(m[1].match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`))?.[1] ?? "");
+    const traffic = Number(tag("ht:approx_traffic").replace(/[^\d]/g, "")) || 100;
+    const newsTitle = tag("ht:news_item_title");
+    return {
+      source: "google",
+      title: tag("title"),
+      url: tag("ht:news_item_url") || `https://www.google.com/search?q=${encodeURIComponent(tag("title"))}`,
+      summary: newsTitle ? `Trending on Google: ${newsTitle}` : "Trending on Google",
+      points: traffic / (rank + 1),
+      ageHours: hoursSince(tag("pubDate") || Date.now()),
+    };
+  });
+}
+
+const BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+
+/** Sources that say what the wider internet (not just dev sites) is talking about right now. */
+export const HOT_SOURCES = new Set(["x", "google"]);
+
+export const ALL_SOURCES = { hackerNews, githubTrending, reddit, devto, lobsters, xTrends, googleTrends };

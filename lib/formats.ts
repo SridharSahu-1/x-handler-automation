@@ -1,4 +1,5 @@
-export const FORMATS = [
+/** Research-backed single posts. The bandit learns which of these work per pillar. */
+export const CORE_FORMATS = [
   "tip-code", // non-obvious tip with a code card
   "take", // contrarian but defensible opinion
   "story", // short war story with numbers
@@ -6,4 +7,36 @@ export const FORMATS = [
   "news", // reaction to fresh dev news
   "question", // open question to the audience
 ] as const;
+
+/** Other kinds of post, mixed in at the rates in settings.mix (or asked for with /thread, /meme, ...). */
+export const EXTRA_FORMATS = [
+  "thread", // researched deep-dive, 4-7 connected posts
+  "trending", // a take on what's trending on X / in tech news right now
+  "meme", // relatable dev humour, with a meme-style card
+  "random", // a short standalone thought, no research, no image
+] as const;
+
+export const FORMATS = [...CORE_FORMATS, ...EXTRA_FORMATS] as const;
 export type Format = (typeof FORMATS)[number];
+export type CoreFormat = (typeof CORE_FORMATS)[number];
+export type ExtraFormat = (typeof EXTRA_FORMATS)[number];
+
+export const isFormat = (f: unknown): f is Format => typeof f === "string" && (FORMATS as readonly string[]).includes(f);
+export const isCoreFormat = (f: unknown): f is CoreFormat => typeof f === "string" && (CORE_FORMATS as readonly string[]).includes(f);
+
+/** Light formats are judged on humour/originality, not on facts and specificity, and skip research. */
+export const isLight = (f: string | null | undefined) => f === "meme" || f === "random";
+
+/** Share of daily posts for each extra format; the rest are core research posts. */
+export type Mix = Record<ExtraFormat, number>;
+export const DEFAULT_MIX: Mix = { thread: 0.15, trending: 0.2, meme: 0.12, random: 0.08 };
+
+/** Picks today's format family: an extra format by its share, otherwise null (= core, chosen by the bandit). */
+export function pickExtraFormat(mix: Partial<Mix>, r = Math.random()): ExtraFormat | null {
+  let acc = 0;
+  for (const f of EXTRA_FORMATS) {
+    acc += Math.max(0, mix[f] ?? 0);
+    if (r < acc) return f;
+  }
+  return null;
+}

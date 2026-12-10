@@ -51,22 +51,23 @@ export async function bufferChannelId(): Promise<string> {
   throw new Error("No connected X channel in Buffer. Connect your X account at buffer.com first.");
 }
 
-/** Builds the createPost input. The self-reply goes out as the second item of a thread. */
-export function bufferPostInput(channelId: string, p: { text: string; imageUrl?: string | null; selfReply?: string | null }) {
+/** Builds the createPost input. Thread follow-ups and the self-reply go out as the next items of an X thread. */
+export function bufferPostInput(channelId: string, p: { text: string; imageUrl?: string | null; selfReply?: string | null; thread?: string[] | null }) {
   const assets = p.imageUrl ? [{ image: { url: p.imageUrl } }] : [];
+  const rest = [...(p.thread ?? []), ...(p.selfReply ? [p.selfReply] : [])].filter((t) => t.trim());
   return {
     channelId,
     text: p.text,
     schedulingType: "automatic",
     mode: "shareNow",
     assets,
-    ...(p.selfReply
-      ? { metadata: { twitter: { thread: [{ text: p.text, assets }, { text: p.selfReply, assets: [] }] } } }
+    ...(rest.length
+      ? { metadata: { twitter: { thread: [{ text: p.text, assets }, ...rest.map((text) => ({ text, assets: [] }))] } } }
       : {}),
   };
 }
 
-export async function bufferCreatePost(p: { text: string; imageUrl?: string | null; selfReply?: string | null }): Promise<BufferPost> {
+export async function bufferCreatePost(p: { text: string; imageUrl?: string | null; selfReply?: string | null; thread?: string[] | null }): Promise<BufferPost> {
   const input = bufferPostInput(await bufferChannelId(), p);
   const { createPost } = await bufferGql<{ createPost: { __typename: string; post?: BufferPost; message?: string } }>(
     `mutation($input: CreatePostInput!) { createPost(input: $input) { __typename ... on PostActionSuccess { post { ${POST_FIELDS} } } ... on MutationError { message } } }`,

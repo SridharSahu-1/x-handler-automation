@@ -8,8 +8,8 @@ import { canReviewDraft } from "../draft-status";
 import { env, optionalEnv, isDryRun } from "../env";
 import { db, schema } from "../db";
 import { getSettings, setSetting } from "../settings";
-import { decide, editDraft, getDraft, deletePost, latestPendingDraft, attachTweet } from "../actions/drafts";
-import { suggestRepliesFor, suggestRepliesTo, fetchTweet, replyIntentUrl } from "../actions/replies";
+import { decide, editDraft, getDraft, deletePost, latestPendingDraft, attachTweet, draftParts, joinThread } from "../actions/drafts";
+import { suggestRepliesFor, suggestRepliesTo, fetchTweet, replyIntentUrl, canSearchPosts } from "../actions/replies";
 import { recordRating } from "../actions/learning";
 import { publisherMode, canEditProfile } from "../publisher";
 import { tweetIdFromUrl } from "../publisher/buffer";
@@ -21,6 +21,7 @@ import { storeFile } from "../assets/store";
 import { recentUnusedTrends, collectTrends } from "../trends";
 import { slotDate, fmtLocal } from "../time";
 import { dailyPost } from "@/workflows/daily-post";
+import type { Format } from "../formats";
 import { replySuggestions } from "@/workflows/replies";
 
 const REGEN_REASONS: Record<string, string> = {
@@ -33,12 +34,16 @@ const REGEN_REASONS: Record<string, string> = {
 const HELP = `<b>Commands</b>
 /login - get a dashboard sign-in link (valid for 5 minutes)
 /new [topic] - draft a post now (optionally about a topic)
+/thread [topic] - draft a thread (deep-dive, 4-7 posts)
+/trend - a take on what's trending on X right now
+/meme [topic] - a dev meme with a meme card
+/random - a short random thought, no research
 /status - what's happening today
 /pause · /resume - kill switch for all posting
 /stats - last 7 days
 /trends - today's top trends
 /comments [comment link] - respond to comments without X API fees
-/replies - reply ideas for you to post
+/replies - find fresh posts in your niche and draft replies (you post them)
 (paste any X post link and I'll draft replies to it)
 /profile - propose name/bio/location
 /banner - propose a banner
@@ -219,6 +224,16 @@ export function getBot() {
     const run = await start(dailyPost, [{ manual: true, forceTopic: topic }]);
     return ctx.reply(`On it${topic ? ` (topic: ${topic})` : ""}. Researching and drafting takes 1-3 min. Run ${run.runId.slice(-8)}`);
   });
+  const startFormat = (format: Format, label: string) => async (ctx: Context) => {
+    const topic = typeof ctx.match === "string" ? ctx.match.trim() || undefined : undefined;
+    const run = await start(dailyPost, [{ manual: true, forceTopic: topic, format }]);
+    return ctx.reply(`On it: ${label}${topic ? ` about ${topic}` : ""}. Takes 1-3 min. Run ${run.runId.slice(-8)}`);
+  };
+  bot.command("thread", startFormat("thread", "a thread"));
+  bot.command(["trend", "trending"], startFormat("trending", "a take on what's trending"));
+  bot.command("meme", startFormat("meme", "a meme"));
+  bot.command("random", startFormat("random", "a random thought"));
+
   bot.command("intro", async (ctx) => {
     const s = await getSettings();
     await start(dailyPost, [
@@ -299,7 +314,11 @@ export function getBot() {
 
   bot.command("replies", async (ctx) => {
     await start(replySuggestions, []);
-    return ctx.reply(publisherMode() === "xapi" ? "Looking for good posts to reply to…" : "Paste any X post link here and I'll draft replies in your voice. Sending a few accounts to check…");
+    return ctx.reply(
+      publisherMode() === "xapi" || canSearchPosts()
+        ? "Looking for fresh posts in your niche to reply to. Ideas arrive here in a minute or two, each with a button that opens X's reply box pre-filled. You press Post."
+        : "Paste any X post link here and I'll draft replies. Sending a few accounts to check… (add EXA_API_KEY and I'll find posts for you)",
+    );
   });
 
   bot.command("profile", async (ctx) => {
@@ -382,7 +401,16 @@ export function getBot() {
           break;
         case "ed":
           await setBotState(String(ctx.chat!.id), "edit", { draftId: id });
-          await ctx.reply("Send me your version of the post (just the text). /cancel to stop.");
+          {
+            const d = await getDraft(id);
+            const parts = d ? draftParts(d) : [];
+            await ctx.reply(
+              parts.length > 1
+                ? `Send your version. For the whole thread, put a line with just --- between posts (current version below, tap to copy). Send only one post to change just the first one. /cancel to stop.\n\n<code>${escapeHtml(joinThread(parts))}</code>`
+                : "Send me your version of the post (just the text). /cancel to stop.",
+              { parse_mode: "HTML" },
+            );
+          }
           answer = "Edit mode";
           break;
         case "del":

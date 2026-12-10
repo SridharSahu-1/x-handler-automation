@@ -47,6 +47,22 @@ await Promise.all(items.map(save));`,
       points: ["Memdoor routes each task to a team of Qwen3.8-27B agents", "Runs on a single 48GB GPU", "Open source, trending on GitHub"],
       source: "github.com",
     },
+    "meme-approve": {
+      kind: "meme" as const,
+      layout: "approve" as const,
+      panels: [{ label: "no", text: "Reading the error message" }, { label: "yes", text: "Asking the AI agent to read the error message for you" }],
+    },
+    "meme-versus": {
+      kind: "meme" as const,
+      layout: "versus" as const,
+      title: "Friday deploys",
+      panels: [{ label: "the ticket", text: "Small copy change, 5 min" }, { label: "the PR", text: "+2,341 −1,877 across 46 files" }],
+    },
+    "meme-dialogue": {
+      kind: "meme" as const,
+      layout: "dialogue" as const,
+      panels: [{ label: "PM", text: "Can we just add a button?" }, { label: "me", text: "Sure, how hard can it be" }, { label: "the state machine", text: "I'm about to ruin your week" }],
+    },
   };
   for (const [name, spec] of Object.entries(specs)) {
     const png = await renderAsset(spec);

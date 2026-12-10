@@ -1,7 +1,8 @@
 import { and, desc, eq, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, type Format } from "../settings";
-import { collectTrends, recentUnusedTrends } from "../trends";
+import { isLight, isCoreFormat, pickExtraFormat, type ExtraFormat } from "../formats";
+import { collectTrends, recentUnusedTrends, isHotSource } from "../trends";
 import { chooseArm } from "./bandit";
 import { buildSourcePack } from "./research";
 import { writerContext } from "./voice";
@@ -20,30 +21,73 @@ export type TopicPlan = {
   topic: string;
   trendId: number | null;
   url: string | null;
+  /** Build a source pack from the web (default: when there's a trend or a link). */
+  research?: boolean;
 };
 
-/** Collect trends, then let the bandit choose pillar×format among pillars that have fresh material. */
-export async function planTopic(opts: { forceTopic?: string } = {}): Promise<TopicPlan> {
+/** Everyday dev situations for memes and random thoughts when no news item fits. */
+export const EVERYDAY_THEMES = [
+  "estimates vs how long it actually took", "code review comments", "naming things", "flaky tests", "deploying on Friday",
+  "legacy code nobody understands", "meetings that could have been a message", "documentation", "CSS centering and layout",
+  "regex", "dependency upgrades", "the bug that only happens in prod", "AI coding agents confidently doing the wrong thing",
+  "debugging at 2am", "TODO comments from years ago", "works on my machine", "merge conflicts", "a 'quick' refactor",
+  "reading your own old code", "on-call alerts", "tabs vs spaces style arguments", "timezones and dates", "caching bugs",
+] as const;
+
+const pick = <T,>(xs: readonly T[]) => xs[Math.floor(Math.random() * xs.length)];
+
+/**
+ * Picks what to write about. With no format given, the mix in settings decides between a thread,
+ * a trending take, a meme, a random thought, or (most days) a research post where the bandit picks
+ * pillar × format among pillars with fresh material.
+ */
+export async function planTopic(opts: { forceTopic?: string; format?: Format } = {}): Promise<TopicPlan> {
   const s = await getSettings();
+  const extra: ExtraFormat | null = opts.format
+    ? (["thread", "trending", "meme", "random"].includes(opts.format) ? (opts.format as ExtraFormat) : null)
+    : opts.forceTopic ? null : pickExtraFormat(s.mix);
   if (opts.forceTopic) {
     const { pillar, format } = chooseArm(s.bandit, s.pillars);
-    return { pillar, format, topic: opts.forceTopic, trendId: null, url: null };
+    const f = opts.format ?? format;
+    const url = opts.forceTopic.match(/https?:\/\/[^\s)]+/)?.[0] ?? null;
+    return { pillar, format: f, topic: opts.forceTopic, trendId: null, url, research: f !== "random" };
+  }
+  if (extra === "random") {
+    return { pillar: pick(s.pillars), format: "random", topic: `Anything a sharp dev would think about today. One idea to start from if nothing better comes: ${pick(EVERYDAY_THEMES)}`, trendId: null, url: null };
   }
   let trends = await recentUnusedTrends(20);
   if (trends.length < 5) {
     await collectTrends(s.pillars);
     trends = await recentUnusedTrends(20);
   }
+  const fromTrend = async (t: (typeof trends)[number], format: Format): Promise<TopicPlan> => {
+    await db().update(schema.trends).set({ usedAt: new Date() }).where(eq(schema.trends.id, t.id));
+    return { pillar: t.pillar ?? pick(s.pillars), format, topic: t.title, trendId: t.id, url: t.url };
+  };
+  if (extra === "trending") {
+    // What's trending on X / in mainstream tech news first, else the hottest dev story.
+    const hot = trends.find((t) => isHotSource(t.source)) ?? trends[0];
+    if (hot) return fromTrend(hot, "trending");
+  }
+  if (extra === "thread") {
+    // Threads need substance: the best-scored fresh story with a readable article.
+    if (trends[0]) return fromTrend(trends[0], "thread");
+    return { pillar: pick(s.pillars), format: "thread", topic: `A specific, currently debated ${pick(s.pillars)} topic developers are discussing this month`, trendId: null, url: null };
+  }
+  if (extra === "meme") {
+    // Half the memes riff on today's news (topical humour travels further), half on timeless dev pain.
+    if (trends[0] && Math.random() < 0.5) return fromTrend(trends[0], "meme");
+    return { pillar: pick(s.pillars), format: "meme", topic: pick(EVERYDAY_THEMES), trendId: null, url: null };
+  }
   const [last] = await db().select().from(schema.drafts).where(eq(schema.drafts.status, "posted")).orderBy(desc(schema.drafts.id)).limit(1);
   // Trending topics first: evergreen pillars only get a turn when nothing fresh fits any pillar.
   const available = new Set(trends.map((t) => t.pillar ?? "").filter((p) => s.pillars.includes(p)));
   if (!available.size) for (const p of s.pillars) available.add(p);
-  const { pillar, format } = chooseArm(s.bandit, s.pillars, { avoidFormat: last?.format, availablePillars: available });
+  const arm = chooseArm(s.bandit, s.pillars, { avoidFormat: last?.format, availablePillars: available });
+  const pillar = arm.pillar;
+  const format: Format = isCoreFormat(opts.format) ? opts.format : arm.format;
   const trend = trends.find((t) => t.pillar === pillar);
-  if (trend) {
-    await db().update(schema.trends).set({ usedAt: new Date() }).where(eq(schema.trends.id, trend.id));
-    return { pillar, format, topic: trend.title, trendId: trend.id, url: trend.url };
-  }
+  if (trend) return fromTrend(trend, format);
   // Evergreen: the writer picks a concrete sub-topic from the author's own notes.
   return { pillar, format, topic: `A specific, currently debated ${pillar} topic developers are discussing this month`, trendId: null, url: null };
 }
@@ -71,14 +115,18 @@ export async function startDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
     .set({ status: "failed", error: "Interrupted before it finished.", updatedAt: new Date() })
     .where(and(eq(schema.drafts.status, "generating"), lt(schema.drafts.updatedAt, new Date(Date.now() - STALE_MS))));
   // Most posts are professional takes on the topic; only an occasional one may use the author's own work.
-  const personal = Math.random() < (await getSettings()).personalShare;
+  const personal = !isLight(plan.format) && Math.random() < (await getSettings()).personalShare;
   const [draft] = await db()
     .insert(schema.drafts)
     .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal })
     .returning();
   try {
     const voice = await writerContext(personal);
-    const pack = plan.url ? await buildSourcePack({ title: plan.topic, url: plan.url }) : [];
+    // Random thoughts need no research; trends always do, even when their link is an X search page.
+    // The intro is about the author, from their own notes: nothing to search for.
+    const research = kind !== "intro" && plan.format !== "random" && (plan.research ?? (plan.trendId !== null || !!plan.url));
+    // A trend is about today: search the last 2 days so the story behind it comes first.
+    const pack = research ? await buildSourcePack({ title: plan.topic, url: plan.url }, { days: plan.format === "trending" ? 2 : 7 }) : [];
     // Bodies are kept (already trimmed by buildSourcePack) so later stages can fact-check without re-fetching.
     const sources: SourceRef[] = pack.map(({ title, url, excerpt, body }) => ({ title, url, excerpt, body }));
     const recentTexts = (await db().select({ text: schema.posts.text }).from(schema.posts).orderBy(desc(schema.posts.id)).limit(10)).map((r) => r.text);
@@ -123,9 +171,9 @@ export async function reviewVariant(draftId: number, index: number) {
     v = await rewriteVariant(v, gate.problems, ctx);
     gate = await runGates(v, ctx);
   }
-  if (!gate.pass && gate.problems.every((p) => p.startsWith("too long"))) {
-    const fitted = { ...v, text: fitToLength(v.text) };
-    if (fitted.text !== v.text) {
+  if (!gate.pass && gate.problems.every((p) => /^(post \d+: )?too long/.test(p))) {
+    const fitted = { ...v, text: fitToLength(v.text), ...(v.thread ? { thread: v.thread.map(fitToLength) } : {}) };
+    if (JSON.stringify(fitted) !== JSON.stringify(v)) {
       v = fitted;
       gate = await runGates(v, ctx);
     }
@@ -163,9 +211,17 @@ export function fallbackAsset(text: string, kicker: string, sourceUrl?: string):
   };
 }
 
-/** Adds the source link where the settings say (end of post when it fits in 280, else the first reply). */
-export function withSourceLink(v: Variant, url: string | undefined, placement: "post" | "reply"): Variant {
-  if (!url || v.text.includes(url) || v.selfReply?.includes(url)) return v;
+/**
+ * Adds the source link where the settings say (end of post when it fits in 280, else the first reply).
+ * Threads keep the hook link-free (links cut reach): the link goes on the last post, or after it.
+ */
+export function withSourceLink(v: Variant, url: string | undefined, placement: "none" | "post" | "reply"): Variant {
+  if (!url || placement === "none" || v.text.includes(url) || v.selfReply?.includes(url) || v.thread?.some((t) => t.includes(url))) return v;
+  if (v.thread?.length) {
+    const last = `${v.thread.at(-1)}\n\n${url}`;
+    if (placement === "post" && tweetLength(last) <= MAX_TWEET) return { ...v, thread: [...v.thread.slice(0, -1), last] };
+    return { ...v, selfReply: v.selfReply ? `${v.selfReply}\n\n${url}` : url };
+  }
   const inPost = `${v.text}\n\n${url}`;
   if (placement === "post" && tweetLength(inPost) <= MAX_TWEET) return { ...v, text: inPost };
   return { ...v, selfReply: v.selfReply ? `${v.selfReply}\n\n${url}` : url };
@@ -177,11 +233,15 @@ export async function finishDraft(draftId: number) {
   const s = await getSettings();
   // Best first: passing variants, then by critic score.
   const rank = (v: Variant) => (v.problems?.length ? 0 : 100) + (v.scores ? v.scores.human + v.scores.value + v.scores.specificity - v.scores.reportRisk : 0);
-  const source = d.trendId ? d.sources[0]?.url : undefined;
+  // Jokes and one-liners don't cite sources: a link would kill the joke and the reach.
+  const source = isLight(d.format) ? undefined : d.sources[0]?.url;
   const variants = [...d.variants].sort((a, b) => rank(b) - rank(a)).map((v) => {
     const linked = withSourceLink(v, source, s.linkPlacement);
-    const asset = linked.asset ?? fallbackAsset(v.text, d.pillar ?? "dev", source);
-    if (asset.kind === "headline" && !asset.source && source) asset.source = domainOf(source);
+    // With links off, a self-reply that is only there to carry a link goes too.
+    if (s.linkPlacement === "none" && linked.selfReply && /https?:\/\//.test(linked.selfReply)) delete linked.selfReply;
+    // Random thoughts go out as plain text on purpose; everything else gets an image.
+    const asset = linked.asset ?? (d.format === "random" || d.format === "meme" ? null : fallbackAsset(v.text, d.pillar ?? "dev", source));
+    if (asset?.kind === "headline" && !asset.source && source) asset.source = domainOf(source);
     return { ...linked, asset };
   });
   for (const v of variants) {
@@ -201,7 +261,8 @@ export async function finishDraft(draftId: number) {
 }
 
 export async function failDraft(draftId: number, e: unknown) {
-  const msg = e instanceof Error ? e.message : String(e);
+  // Drizzle puts the whole query and its params in the message, and the real reason in `cause`.
+  const msg = e instanceof Error ? (e.cause instanceof Error ? `${e.message.split("\nparams:")[0]}: ${e.cause.message}` : e.message) : String(e);
   await db().update(schema.drafts).set({ status: "failed", error: msg, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
 }
 

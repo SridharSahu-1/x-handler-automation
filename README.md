@@ -13,8 +13,10 @@ topics and formats work for you. **It runs at $0**: posting goes through Buffer'
 ```
 Vercel Cron (daily, 16:30 IST)
  └─ Workflow dailyPost (durable, survives restarts)
-     1. collect trends   HN · GitHub · dev.to · Lobsters (+ Reddit if reachable) → LLM scores fit to your pillars
-     2. pick topic       Thompson-sampling bandit over pillar × format, never the same format twice in a row
+     1. collect trends   HN · GitHub · dev.to · Lobsters (+ Reddit if reachable) · what's trending on X (trends24.in)
+                         · Google Trends → LLM scores fit to your pillars (mainstream trends need a clear tech angle)
+     2. pick the post    the post mix decides: thread · trending take · meme · random thought · or (most days)
+                         a research post where a Thompson-sampling bandit picks pillar × format
      3. research         web search (Tavily → Exa → Serper) + Jina Reader full text → source pack
      4. write            Gemini drafts 3 variants with your style card, interview answers and edit history
      5. quality gates    anti-slop rules → length → code compiles → fact-check vs sources → critic (Groq)
@@ -24,7 +26,7 @@ Vercel Cron (daily, 16:30 IST)
      8. post at slot     no reply by the slot → auto-posts ONLY if it passed every gate and scored ≥ the bar
                          (via Buffer, the X API, or a one-tap handoff to you; see "Posting to X")
      9. learn            metrics (or your 1-tap rating) → Telegram report → bandit update
-Daily: reply ideas for YOU to post (never automated). Weekly: digest.
+Daily: reply radar finds fresh posts in your niche and drafts replies for YOU to post (never automated). Weekly: digest.
 ```
 
 ### What the ranker rewards (production weights from `home-mixer/params/param.rs`)
@@ -59,7 +61,7 @@ The app supports three ways to post, and picks one from the keys you set:
 | Metrics | live likes & replies at +1h/+6h/+24h (X's public embed data, no key) + impressions & reposts from Buffer at +24h/+72h | live likes & replies once you paste the link; otherwise a 1-tap 💀😐👍🔥 rating | +1h / +6h / +24h, incl. impressions, bookmarks & profile clicks |
 | Profile (bio/DP/banner) | app proposes, you paste/upload (1 min) | same | applied automatically |
 | Delete from the app | only before it's sent | no | ✅ |
-| Reply ideas | paste any post link in Telegram | same | also finds fresh posts itself |
+| Reply ideas | finds fresh posts itself via Exa (free key), or paste any post link | same | also reads your target accounts' timelines |
 
 Buffer free limits (Oct 2026): 3 channels, 10 queued posts per channel, 1 API key, ~1,000 API requests per channel per 30 days.
 This app uses about 10–12 requests per post, so 1–3 posts/day fits comfortably.
@@ -114,7 +116,7 @@ PGlite allows one process at a time: stop `pnpm dev` before running `pnpm db:mig
 Checks: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`. `pnpm render:samples` writes example cards to `./samples`.
 
 ## Telegram commands
-`/new [topic]` · `/status` · `/pause` · `/resume` · `/stats` · `/trends` · `/replies` · `/profile` · `/banner` · `/dp` · `/intro` ·
+`/new [topic]` · `/thread [topic]` · `/trend` · `/meme [topic]` · `/random` · `/status` · `/pause` · `/resume` · `/stats` · `/trends` · `/replies` · `/profile` · `/banner` · `/dp` · `/intro` ·
 `/interview` · `/voice <text>` · `/topics a; b; c` · `/slot HH:mm` · `/delete <postId>` · `/cancel`
 Paste any X post link → reply ideas. In manual mode, paste your own post's link after posting so it gets tracked.
 
@@ -141,6 +143,32 @@ lib/assets/        code/list/compare cards via next/og
 - **Buffer is a third party.** If they change the free plan, switch to manual mode (remove `BUFFER_API_KEY`) and nothing else changes.
 - **The X profile endpoints are v1.1.** With X API keys, if X removes them from pay-per-use, `pnpm smoke --write` will tell you.
 - **Vercel Hobby cron fires anywhere within its hour.** The workflow sleeps until your exact slot, so this doesn't matter as long as the slot is after the cron hour.
+
+## Post types
+
+| Type | What it is | Default share |
+|---|---|---|
+| Research post | tip + code, take, story, list, news, question on a fresh dev story; the bandit learns which formats work | ~45% |
+| Thread | researched deep-dive: hook post + 3-6 follow-ups, image on the first post, source link on the last | 15% |
+| Trending | a dev take on what's trending on X or in tech news right now | 20% |
+| Meme | relatable dev humour with a code-drawn meme card (approve/reject, expectation vs reality, dialogue) | 12% |
+| Random | a short standalone thought, plain text, no research | 8% |
+
+Change the shares in **Settings → Post mix**. Ask for one any time with `/thread`, `/trend`, `/meme`, `/random`
+or the format picker next to **New draft now**. To edit a thread, put a line with just `---` between posts;
+sending a single post changes only the first one.
+
+## Reply radar
+
+Replies on other people's posts are how a 0-follower account gets seen. Three times a day (09:00, 16:30 and 21:00 IST,
+and on `/replies`) the app searches Exa's index of X for posts about your pillars from the last ~20 hours, ranks them
+by how fast they're going viral (likes per hour, from X's public embed data), drafts sharp, professional replies, and
+sends the best to Telegram with
+**Reply on X** (X's reply box, pre-filled) and **Open post**. You press Post. Needs only `EXA_API_KEY`
+(free tier); without it you get a list of accounts to check and can paste any post link instead.
+
+Why it never posts the replies itself: X's automation rules ban automated replies based on keyword searches, and
+auto-commenting on viral posts is exactly what its spam detection looks for. One tap per reply keeps the account safe.
 
 ## Respond to comments without X API fees
 

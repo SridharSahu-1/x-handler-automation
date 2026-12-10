@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import twitter from "twitter-text";
 import type { drafts } from "@/lib/db/schema";
 import { canReviewDraft } from "@/lib/draft-status";
+import { draftParts, joinThread, splitThread } from "@/lib/content/thread";
 import { Badge, Button } from "./ui";
 import { decideAction, pickVariant, saveEdit } from "@/app/(dashboard)/actions";
 
@@ -11,10 +12,12 @@ type Draft = typeof drafts.$inferSelect;
 
 export function DraftCard({ d }: { d: Draft }) {
   const v = d.variants[d.chosen];
-  const [text, setText] = useState(d.editedText ?? v?.text ?? "");
+  const [text, setText] = useState(joinThread(draftParts(d)));
   const [msg, setMsg] = useState("");
   const [pending, start] = useTransition();
-  const parsed = twitter.parseTweet(text);
+  const parts = splitThread(text);
+  const lengths = parts.map((p) => twitter.parseTweet(p));
+  const saved = joinThread(draftParts(d));
   const live = canReviewDraft(d.status);
   const run = (fn: () => Promise<string | void>) => start(async () => setMsg((await fn()) || "Done"));
 
@@ -38,7 +41,7 @@ export function DraftCard({ d }: { d: Draft }) {
               onClick={() =>
                 start(async () => {
                   await pickVariant(d.id, i);
-                  setText(x.text);
+                  setText(joinThread([x.text, ...(x.thread ?? [])]));
                 })
               }
               className={`rounded-lg border p-3 text-left text-sm transition ${i === d.chosen ? "border-accent" : "border-line hover:border-stone-400"}`}
@@ -48,6 +51,9 @@ export function DraftCard({ d }: { d: Draft }) {
                 {x.scores && <span>human {x.scores.human}{x.scores.originality != null && <> · original {x.scores.originality}</>} · value {x.scores.value} · risk {x.scores.reportRisk}</span>}
               </div>
               <p className="whitespace-pre-wrap">{x.text}</p>
+              {x.thread?.map((t, j) => (
+                <p key={j} className="mt-2 whitespace-pre-wrap border-l-2 border-line pl-2"><span className="text-xs text-muted">{j + 2}/{x.thread!.length + 1} </span>{t}</p>
+              ))}
               {x.assetUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={x.assetUrl} alt="" className="mt-2 rounded-md border border-line" />
@@ -62,15 +68,22 @@ export function DraftCard({ d }: { d: Draft }) {
       {live && (
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <div>
-            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={6} className="w-full rounded-lg border border-line bg-bg p-3 text-sm" />
-            <div className="mt-1 flex items-center justify-between text-xs">
-              <span className={parsed.valid ? "text-muted" : "text-red-500"}>{parsed.weightedLength}/280</span>
-              <Button variant="ghost" disabled={pending || text === (d.editedText ?? v?.text)} onClick={() => run(() => saveEdit(d.id, text))}>
+            <textarea value={text} onChange={(e) => setText(e.target.value)} rows={parts.length > 1 ? 14 : 6} className="w-full rounded-lg border border-line bg-bg p-3 text-sm" />
+            <div className="mt-1 flex items-center justify-between gap-2 text-xs">
+              <span className="text-muted">
+                {lengths.map((l, i) => (
+                  <span key={i} className={l.valid ? "" : "text-red-500"}>{i ? " · " : ""}{l.weightedLength}/280</span>
+                ))}
+                {parts.length > 1 ? " · posts split by ---" : ""}
+              </span>
+              <Button variant="ghost" disabled={pending || text === saved} onClick={() => run(() => saveEdit(d.id, text))}>
                 Save edit
               </Button>
             </div>
           </div>
-          <TweetPreview text={text} image={v?.assetUrl ?? null} />
+          <div className="space-y-2">
+            {parts.map((p, i) => <TweetPreview key={i} text={p} image={i === 0 ? v?.assetUrl ?? null : null} />)}
+          </div>
         </div>
       )}
 

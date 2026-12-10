@@ -2,10 +2,11 @@ import { desc, eq, isNotNull } from "drizzle-orm";
 import { InlineKeyboard } from "grammy";
 import { db, schema } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
+import type { Format } from "@/lib/formats";
 import { RetryableError } from "workflow";
 import { planTopic, startDraft, reviewVariant, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
 import { cooldownFor } from "@/lib/llm";
-import { publishDraft, getDraft, setDraftStatus } from "@/lib/actions/drafts";
+import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
 import { sendDraftCard, notify } from "@/lib/telegram/send";
 import { publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publisher";
 import { engagementScore, armTrials } from "@/lib/content/bandit";
@@ -35,9 +36,9 @@ export async function timingStep(manual: boolean, offsetMinutes = 0) {
   return { slot: new Date(slot).toISOString(), deadline: new Date(slot).toISOString(), threshold: s.autoPostThreshold, tz: s.timezone };
 }
 
-export async function planStep(forceTopic?: string): Promise<TopicPlan> {
+export async function planStep(forceTopic?: string, format?: Format): Promise<TopicPlan> {
   "use step";
-  return planTopic({ forceTopic });
+  return planTopic({ forceTopic, format });
 }
 
 /** Free-tier limits clear within minutes: wait them out instead of burning retries back to back. */
@@ -140,7 +141,7 @@ export async function metricsStep(postId: number, checkpoint: "1h" | "6h" | "24h
   "use step";
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
   if (!p || p.deleted) return null;
-  const m = await fetchMetrics(p);
+  const m = await fetchMetrics(p, await ownReplyCount(p.draftId));
   if (!m) {
     if (p.provider === "manual" && !p.tweetId && checkpoint === "1h" && !isDryRun()) {
       await notify(`🔗 Paste the link to post #${postId} here so I can track its likes and replies.`);
@@ -164,6 +165,13 @@ export async function metricsStep(postId: number, checkpoint: "1h" | "6h" | "24h
     checkpoint === "1h" ? new InlineKeyboard().text("🗑 Delete", `del:${postId}`) : undefined,
   );
   return score;
+}
+
+/** How many replies under the post are your own: thread follow-ups plus the source-link reply. */
+async function ownReplyCount(draftId: number | null) {
+  const d = draftId ? await getDraft(draftId) : null;
+  if (!d) return 0;
+  return draftParts(d).length - 1 + (d.variants[d.chosen]?.selfReply ? 1 : 0);
 }
 
 /** Manual mode has no metrics feed, so you rate the post in one tap; that trains the bandit. */

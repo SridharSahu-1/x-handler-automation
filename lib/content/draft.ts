@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { llmObject } from "../llm";
-import { WRITER_SYSTEM, FORMAT_GUIDES, PERSONAL_NOTE } from "./prompts";
+import { WRITER_SYSTEM, FORMAT_GUIDES, PERSONAL_NOTE, SHAPE_NOTES } from "./prompts";
 import type { Format } from "../settings";
 import type { Variant, AssetSpec } from "../db/schema";
 
@@ -22,12 +22,19 @@ const assetSchema = z.union([
     title: z.string().describe("the big stat or claim, max 60 chars"),
     points: z.array(z.string()).describe("2 or 3 key facts from the sources, max 50 chars each"),
   }),
+  z.strictObject({
+    kind: z.literal("meme"),
+    layout: z.enum(["approve", "versus", "dialogue"]),
+    title: z.string().nullable().describe("optional caption above the panels, max 50 chars"),
+    panels: z.array(z.strictObject({ label: z.string(), text: z.string() })).describe("approve/versus: exactly 2 panels; dialogue: 3-5 lines"),
+  }),
   z.null(), // inside the union: .nullable() would nest anyOf, which Groq rejects
 ]);
 
 const variantSchema = z.object({
-  text: z.string().describe("the post itself, <= 250 chars, no links (the source link is added automatically)"),
-  selfReply: z.string().nullable().describe("first reply: source link or extra detail, or null"),
+  text: z.string().describe("the post itself (a thread's first post), <= 250 chars, no links (the source link is added automatically)"),
+  thread: z.array(z.string()).describe("threads only: the follow-up posts in order, each <= 260 chars; [] for every other format"),
+  selfReply: z.string().nullable().describe("null unless one extra detail genuinely adds value; never a link"),
   asset: assetSchema.describe("image content, or null if the post is stronger as plain text"),
 });
 
@@ -38,6 +45,11 @@ function toAsset(a: RawVariant["asset"]): AssetSpec | null {
   if (a.kind === "code") return { kind: "code", language: a.language, code: a.code, ...(a.title ? { title: a.title } : {}) };
   if (a.kind === "headline") return a.points.length ? { kind: "headline", kicker: a.kicker, title: a.title, points: a.points.slice(0, 3) } : null;
   if (a.kind === "list") return a.items.length >= 3 ? { kind: "list", title: a.title, items: a.items.slice(0, 8) } : null;
+  if (a.kind === "meme") {
+    const panels = a.panels.filter((p) => p.text.trim()).slice(0, a.layout === "dialogue" ? 5 : 2).map((p) => ({ label: decode(p.label).trim(), text: decode(p.text).trim() }));
+    if (panels.length < 2) return null;
+    return { kind: "meme", layout: a.layout, panels, ...(a.title ? { title: decode(a.title).trim() } : {}) };
+  }
   if (a.rows.length < 2) return null;
   return { ...a, rows: a.rows.slice(0, 7).map((r) => [r.aspect, r.left, r.right] as [string, string, string]) };
 }
@@ -50,11 +62,21 @@ const decode = (s: string) => decodeOnce(decodeOnce(s));
 // Missing space after a comma ("springboot,express") copied from the author's casual samples; numbers like 1,000 stay.
 const tidy = (s: string) => decode(s).replace(/,(?=[A-Za-z])/g, ", ").trim();
 
-export function toVariant(v: RawVariant): Variant {
-  return { text: tidy(v.text), ...(v.selfReply ? { selfReply: decode(v.selfReply).trim() } : {}), asset: toAsset(v.asset) };
+export function toVariant(v: Omit<RawVariant, "thread"> & { thread?: string[] }, format?: Format): Variant {
+  // Only threads keep follow-ups: a stray one on a single post would never be published.
+  const thread = format === "thread" ? (v.thread ?? []).map(tidy).filter(Boolean).slice(0, 7) : [];
+  return {
+    text: tidy(v.text),
+    ...(thread.length ? { thread } : {}),
+    ...(v.selfReply ? { selfReply: decode(v.selfReply).trim() } : {}),
+    asset: format === "random" ? null : toAsset(v.asset),
+  };
 }
 
-export const variantsSchema = z.object({ variants: z.array(variantSchema).describe("exactly 3 variants") });
+export const variantsSchema = z.object({ variants: z.array(variantSchema).describe("exactly the number of variants asked for") });
+
+const ASSET_RULE =
+  "Every variant needs an image asset, the one that fits best: code (tip-code, real snippet), list (cheat-sheets), compare (X vs Y), headline (the key stat/claim + 2-3 facts; the default for news and takes). Asset facts must come from the sources.";
 
 export async function writeVariants(input: {
   voice: string;
@@ -65,6 +87,8 @@ export async function writeVariants(input: {
   avoid: string[];
   personal?: boolean;
 }): Promise<Variant[]> {
+  // Threads are 4-7 posts each: two variants keep the output inside free-tier token budgets.
+  const n = input.format === "thread" ? 2 : 3;
   const { variants } = await llmObject({
     schema: variantsSchema,
     system: WRITER_SYSTEM,
@@ -80,10 +104,10 @@ ${input.sourcesText.slice(0, 8000)}
 RECENT POSTS (don't repeat these angles):
 ${input.avoid.map((a) => `- ${a}`).join("\n") || "- none yet"}
 
-Write 3 genuinely different variants (different hooks/angles, not rephrasings), each structured as the system prompt describes. Every variant needs an image asset, the one that fits best: code (tip-code, real snippet), list (cheat-sheets), compare (X vs Y), headline (the key stat/claim + 2-3 facts; the default for news and takes). Asset facts must come from the sources.`,
+Write ${n} genuinely different variants (different hooks/angles, not rephrasings), each shaped as the FORMAT says. ${SHAPE_NOTES[input.format] ?? ASSET_RULE}`,
   });
   if (!variants.length) throw new Error("writer returned no variants");
-  return variants.slice(0, 3).map(toVariant);
+  return variants.slice(0, n).map((v) => toVariant(v, input.format));
 }
 
 export async function rewriteVariant(v: Variant, problems: string[], ctx: { voice: string; sourcesText: string; format: Format; personal?: boolean }) {
@@ -100,12 +124,13 @@ FORMAT: ${ctx.format} — ${FORMAT_GUIDES[ctx.format]}
 ${ctx.personal ? `\n${PERSONAL_NOTE}\n` : ""}
 This draft failed review:
 """${v.text}"""
+${v.thread?.length ? `Thread follow-ups:\n${v.thread.map((t, i) => `${i + 2}. ${t}`).join("\n")}` : ""}
 ${v.asset ? `Asset: ${JSON.stringify(v.asset)}` : ""}
 
 Problems to fix:
 ${problems.map((p) => `- ${p}`).join("\n")}
 
-Rewrite it so every problem is fixed while keeping the core idea. Return the rewritten variant.`,
+Rewrite it so every problem is fixed while keeping the core idea${ctx.format === "thread" ? " and the thread shape" : ""}. ${SHAPE_NOTES[ctx.format] ?? ""} Return the rewritten variant.`,
   });
-  return toVariant(variant);
+  return toVariant(variant, ctx.format);
 }

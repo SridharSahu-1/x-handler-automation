@@ -7,6 +7,7 @@ import { embedText } from "../llm";
 import { fitsTweet } from "../content/length";
 import { log } from "../log";
 import { canReviewDraft } from "../draft-status";
+import { draftParts, splitThread, joinThread } from "../content/thread";
 import { getSettings } from "../settings";
 
 /** What the approval hook of a running daily-post workflow receives. Shared by Telegram + dashboard. */
@@ -20,8 +21,12 @@ export async function getDraft(id: number) {
   return d ?? null;
 }
 
-export function draftText(d: NonNullable<Awaited<ReturnType<typeof getDraft>>>) {
-  return d.editedText ?? d.variants[d.chosen]?.text ?? "";
+type DraftRow = NonNullable<Awaited<ReturnType<typeof getDraft>>>;
+
+export { draftParts, splitThread, joinThread };
+
+export function draftText(d: Pick<DraftRow, "editedText" | "variants" | "chosen">) {
+  return draftParts(d)[0] ?? "";
 }
 
 /** Sends a decision to the waiting workflow; drafts outside a workflow are handled directly. */
@@ -69,11 +74,14 @@ export async function setDraftStatus(id: number, status: string, error?: string)
 export async function editDraft(draftId: number, text: string): Promise<string> {
   const d = await getDraft(draftId);
   if (!d) return "Draft not found.";
-  if (!fitsTweet(text)) return "That's over 280 characters (X weighted count). Trim it and send again.";
+  const parts = splitThread(text);
+  if (!parts.length) return "That edit is empty.";
+  const tooLong = parts.findIndex((p) => !fitsTweet(p));
+  if (tooLong >= 0) return `${parts.length > 1 ? `Post ${tooLong + 1} is` : "That's"} over 280 characters (X weighted count). Trim it and send again.`;
   const original = d.variants[d.chosen]?.text ?? "";
   await db().update(schema.drafts).set({ editedText: text, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
-  if (original && original.trim() !== text.trim()) {
-    await db().insert(schema.voiceSamples).values({ kind: "edit", prompt: original, text });
+  if (original && original.trim() !== parts[0]) {
+    await db().insert(schema.voiceSamples).values({ kind: "edit", prompt: original, text: parts[0] });
   }
   return "Saved your edit.";
 }
@@ -90,15 +98,15 @@ export async function publishDraft(draftId: number): Promise<number | null> {
   }
   if (!canReviewDraft(d.status)) return null;
   const v = d.variants[d.chosen];
-  const text = draftText(d);
-  if (!text || !fitsTweet(text)) throw new Error("Draft text must be non-empty and fit within 280 characters.");
+  const [text, ...thread] = draftParts(d);
+  if (!text || ![text, ...thread].every(fitsTweet)) throw new Error("Every post must be non-empty and fit within 280 characters.");
   const [claimed] = await db().update(schema.drafts).set({ status: "posting", updatedAt: new Date() })
     .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
     .returning({ id: schema.drafts.id });
   if (!claimed) return null;
   let result: Awaited<ReturnType<typeof publish>>;
   try {
-    result = await publish({ text, imageUrl: v?.assetUrl ?? null, selfReply: v?.selfReply ?? null });
+    result = await publish({ text, thread, imageUrl: v?.assetUrl ?? null, selfReply: v?.selfReply ?? null });
   } catch (e) {
     // The provider rejected it, so nothing was posted: safe to allow another attempt.
     await setDraftStatus(draftId, "pending", e instanceof Error ? e.message : String(e));

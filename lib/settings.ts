@@ -1,7 +1,9 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "./db";
 
-export { FORMATS, type Format } from "./formats";
+import { DEFAULT_MIX, type Mix } from "./formats";
+
+export { FORMATS, CORE_FORMATS, type Format } from "./formats";
 
 export type Settings = {
   paused: boolean;
@@ -19,9 +21,12 @@ export type Settings = {
   dailyXReadBudget: number;
   replySuggestionsPerDay: number;
   personalShare: number;
-  linkPlacement: "post" | "reply"; // where the source link goes: end of the post, or the first reply // 0-1: share of posts allowed to draw on the author's own work experience
+  /** Where the source link goes: nowhere (default), end of the post, or the first reply. */
+  linkPlacement: "none" | "post" | "reply";
   onboarded: boolean;
   bandit: Record<string, { a: number; b: number }>; // `${pillar}|${format}` -> Beta(a,b)
+  /** Share (0-1) of posts that are threads, trending takes, memes and random thoughts; the rest are research posts. */
+  mix: Mix;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -45,9 +50,10 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyXReadBudget: 30,
   replySuggestionsPerDay: 4,
   personalShare: 0.15,
-  linkPlacement: "post",
+  linkPlacement: "none",
   onboarded: false,
   bandit: {},
+  mix: DEFAULT_MIX,
 };
 
 export async function getSettings(): Promise<Settings> {

@@ -1,7 +1,7 @@
 import { InlineKeyboard, InputFile } from "grammy";
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db";
-import { getDraft } from "../actions/drafts";
+import { getDraft, draftParts } from "../actions/drafts";
 import { getBotState, setBotState } from "../actions/onboarding";
 import { publisherMode, composeIntentUrl, postUrl } from "../publisher";
 import { isDryRun, optionalEnv } from "../env";
@@ -37,6 +37,7 @@ export async function announcePosted(postId: number) {
 async function handoffPost(p: typeof schema.posts.$inferSelect) {
   const d = p.draftId ? await getDraft(p.draftId) : null;
   const v = d?.variants[d.chosen];
+  const followUps = [...(d ? draftParts(d).slice(1) : []), ...(v?.selfReply ? [v.selfReply] : [])];
   const html = (t: string) => t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
   const kb = new InlineKeyboard().url("✍️ Open X with this text", composeIntentUrl(p.text)).row().text("✅ Posted it", `mp:${p.id}`).text("⏭ Not posting", `np:${p.id}`);
   if (v?.assetUrl && optionalEnv("TELEGRAM_BOT_TOKEN")) {
@@ -51,7 +52,7 @@ async function handoffPost(p: typeof schema.posts.$inferSelect) {
       `📤 <b>Time to post #${p.id}</b> (tap the text to copy)`,
       "",
       `<code>${html(p.text)}</code>`,
-      v?.selfReply ? `\n↳ Then reply to your own post with:\n<code>${html(v.selfReply)}</code>` : "",
+      ...followUps.map((t, i) => `\n↳ ${followUps.length > 1 ? `${i + 1}/${followUps.length} ` : ""}Then reply to your ${i ? "last reply" : "own post"} with:\n<code>${html(t)}</code>`),
       "",
       "After posting, send me the link to the post so I can track it.",
     ].filter((l) => l !== undefined).join("\n"),

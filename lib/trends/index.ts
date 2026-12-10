@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { desc, gte, isNull, and } from "drizzle-orm";
-import { ALL_SOURCES, type RawTrend } from "./sources";
+import { ALL_SOURCES, HOT_SOURCES, type RawTrend } from "./sources";
+
+export const isHotSource = (source: string) => HOT_SOURCES.has(source);
 import { llmObject } from "../llm";
 import { db, schema } from "../db";
 import { log } from "../log";
@@ -23,11 +25,13 @@ export async function collectTrends(pillars: string[]) {
   }
   const maxBySource = new Map<string, number>();
   for (const t of raw) maxBySource.set(t.source, Math.max(maxBySource.get(t.source) ?? 0, t.points));
-  const ranked = raw
+  const byHeat = raw
     .filter((t) => t.ageHours < 72)
     .map((t) => ({ ...t, heat: heat(t, maxBySource.get(t.source) ?? 1) }))
-    .sort((a, b) => b.heat - a.heat)
-    .slice(0, 40);
+    .sort((a, b) => b.heat - a.heat);
+  // Mainstream trend lists are mostly not about tech and always "fresh": they get their own slots
+  // so they can't crowd out the dev stories.
+  const ranked = [...byHeat.filter((t) => !isHotSource(t.source)).slice(0, 32), ...byHeat.filter((t) => isHotSource(t.source)).slice(0, 24)];
   if (!ranked.length) return [];
 
   // One LLM call scores niche fit for all candidates.
@@ -36,13 +40,14 @@ export async function collectTrends(pillars: string[]) {
       items: z.array(z.object({ i: z.number().int(), pillar: z.string(), fit: z.number().min(0).max(10) })),
     }),
     system: "You classify developer news for a software developer's X account.",
-    prompt: `Pillars:\n${pillars.map((p, i) => `${i + 1}. ${p}`).join("\n")}\n\nFor each item give the best matching pillar (exact text, or "none") and fit 0-10: how likely developers on X would care, save or argue about it. Favour substantive industry items: launches, releases, benchmarks, outages, security issues, funding/acquisitions of dev tools, and active debates. Penalise personal blog stories, jokey or clickbait titles, beginner listicles, politics, drama, non-dev topics, and paywalled fluff (fit 3 or less).\n\n${ranked
+    prompt: `Pillars:\n${pillars.map((p, i) => `${i + 1}. ${p}`).join("\n")}\n\nFor each item give the best matching pillar (exact text, or "none") and fit 0-10: how likely developers on X would care, save or argue about it. Items marked "Trending on X" or "Trending on Google" are bare trend names: score them only if you are confident the trend is about tech (a company, product, outage, AI model, launch); otherwise "none". Favour substantive industry items: launches, releases, benchmarks, outages, security issues, funding/acquisitions of dev tools, and active debates. Penalise personal blog stories, jokey or clickbait titles, beginner listicles, politics, drama, non-dev topics, and paywalled fluff (fit 3 or less).\n\n${ranked
       .map((t, i) => `${i}. [${t.source}] ${t.title}${t.summary ? ` — ${t.summary.slice(0, 160)}` : ""}`)
       .join("\n")}`,
   });
 
   const rows = items
-    .filter((x) => ranked[x.i] && x.pillar !== "none" && x.fit >= 5)
+    // Mainstream trends need a clearly tech story behind them to be worth a dev post.
+    .filter((x) => ranked[x.i] && x.pillar !== "none" && x.fit >= (isHotSource(ranked[x.i].source) ? 7 : 5))
     .map((x) => {
       const t = ranked[x.i];
       return {

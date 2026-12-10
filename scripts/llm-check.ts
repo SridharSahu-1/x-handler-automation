@@ -48,6 +48,14 @@ config({ path: ".env.local" });
       first = vs[0];
       return `${vs.length} variants, assets: ${vs.map((v) => v.asset?.kind ?? "none").join(",")} | ${vs[0].text.slice(0, 70)}`;
     });
+    await run("thread", async () => {
+      const vs = await writeVariants({ voice, pillar: "web & TypeScript", format: "thread", topic: "Bun 2.0", sourcesText: sources, avoid: [] });
+      return `${vs.length} threads of ${vs.map((v) => 1 + (v.thread?.length ?? 0)).join(",")} posts | ${vs[0].text.slice(0, 60)}`;
+    });
+    await run("meme", async () => {
+      const vs = await writeVariants({ voice, pillar: "web & TypeScript", format: "meme", topic: "flaky tests", sourcesText: "", avoid: [] });
+      return `${vs.length} memes, layouts: ${vs.map((v) => (v.asset?.kind === "meme" ? v.asset.layout : "none")).join(",")} | ${vs[0].text.slice(0, 60)}`;
+    });
     await run("rewrite", async () => {
       const v = await rewriteVariant(first ?? { text: "bun 2.0 is out and it is a game-changer" }, ["uses banned phrase 'game-changer'"], { voice, sourcesText: sources, format: "take" });
       return v.text.slice(0, 80);

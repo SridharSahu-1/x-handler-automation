@@ -124,12 +124,76 @@ function HeadlineCard({ kicker, title, points, source }: { kicker: string; title
   );
 }
 
+const RED = "#ff7b72";
+const BLUE = "#79c0ff";
+
+/**
+ * Meme layouts drawn in code. Classic meme photos are someone else's images; a clean text layout
+ * carries the same joke and still reads as a meme in the feed.
+ */
+function MemeCard({ layout, title, panels }: { layout: "approve" | "versus" | "dialogue"; title?: string; panels: { label: string; text: string }[] }) {
+  const longest = Math.max(...panels.map((p) => p.text.length));
+  const head = title ? <div style={{ display: "flex", fontSize: 40, fontWeight: 700, marginBottom: 34, color: TEXT }}>{title}</div> : null;
+  if (layout === "versus") {
+    const size = longest > 45 ? 38 : longest > 25 ? 46 : 56;
+    return (
+      <div style={{ width: W, height: H, display: "flex", flexDirection: "column", background: BG, padding: "56px 64px", fontFamily: "Inter", color: TEXT }}>
+        {head}
+        <div style={{ display: "flex", flex: 1, gap: 28 }}>
+          {panels.slice(0, 2).map((p, i) => (
+            <div key={i} style={{ display: "flex", flexDirection: "column", flex: 1, background: PANEL, border: `1px solid ${BORDER}`, borderRadius: 18, padding: "30px 34px" }}>
+              <div style={{ display: "flex", color: i ? RED : ACCENT, fontFamily: "JetBrains Mono", fontWeight: 700, fontSize: 26, letterSpacing: 2, textTransform: "uppercase", marginBottom: 26 }}>{p.label}</div>
+              <div style={{ display: "flex", flex: 1, alignItems: "center", fontSize: size, fontWeight: 700, lineHeight: 1.2 }}>{p.text}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (layout === "dialogue") {
+    const size = panels.length > 4 ? 30 : panels.length > 3 || longest > 45 ? 34 : 40;
+    const colors = [BLUE, ACCENT, RED, "#d2a8ff", "#ffa657"];
+    const who = [...new Set(panels.map((p) => p.label.toLowerCase()))];
+    return (
+      <div style={{ width: W, height: H, display: "flex", flexDirection: "column", justifyContent: "center", background: BG, padding: "56px 72px", fontFamily: "Inter", color: TEXT }}>
+        {head}
+        <div style={{ display: "flex", flexDirection: "column", gap: panels.length > 4 ? 18 : 26 }}>
+          {panels.map((p, i) => (
+            <div key={i} style={{ display: "flex", flexDirection: "column", borderLeft: `4px solid ${colors[who.indexOf(p.label.toLowerCase()) % colors.length]}`, paddingLeft: 24 }}>
+              <span style={{ display: "flex", color: colors[who.indexOf(p.label.toLowerCase()) % colors.length], fontFamily: "JetBrains Mono", fontWeight: 700, fontSize: 22, textTransform: "uppercase", letterSpacing: 1.5, marginBottom: 6 }}>{p.label}</span>
+              <span style={{ display: "flex", fontSize: size, fontWeight: 600, lineHeight: 1.2 }}>{p.text}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  // approve: the obvious choice crossed out, the dev's actual choice approved.
+  const size = longest > 45 ? 40 : longest > 25 ? 48 : 56;
+  return (
+    <div style={{ width: W, height: H, display: "flex", flexDirection: "column", background: BG, padding: "48px 56px", fontFamily: "Inter", color: TEXT }}>
+      {head}
+      <div style={{ display: "flex", flexDirection: "column", flex: 1, gap: 24 }}>
+        {panels.slice(0, 2).map((p, i) => (
+          <div key={i} style={{ display: "flex", flex: 1, alignItems: "center", background: PANEL, border: `1px solid ${BORDER}`, borderRadius: 18, overflow: "hidden" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 220, alignSelf: "stretch", background: i ? "#12261a" : "#2d1416", color: i ? ACCENT : RED, fontFamily: "JetBrains Mono", fontWeight: 700, fontSize: 34, textTransform: "uppercase" }}>
+              {p.label || (i ? "yes" : "no")}
+            </div>
+            <div style={{ display: "flex", flex: 1, padding: "0 40px", fontSize: size, fontWeight: 700, lineHeight: 1.2, color: i ? TEXT : MUTED, textDecoration: i ? "none" : "line-through" }}>{p.text}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Renders an asset spec to PNG bytes. Code-drawn cards look hand-made; AI art reads as slop to devs. */
 export async function renderAsset(spec: AssetSpec): Promise<Uint8Array> {
   const el =
     spec.kind === "code" ? await CodeCard(spec)
     : spec.kind === "list" ? <ListCard {...spec} />
     : spec.kind === "headline" ? <HeadlineCard {...spec} />
+    : spec.kind === "meme" ? <MemeCard {...spec} />
     : <CompareCard {...spec} />;
   const res = new ImageResponse(el, { width: W, height: H, fonts: await fonts() });
   return new Uint8Array(await res.arrayBuffer());

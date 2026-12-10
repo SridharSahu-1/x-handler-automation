@@ -15,6 +15,7 @@ import { llmText } from "@/lib/llm";
 import { WRITER_SYSTEM, FORMAT_GUIDES } from "@/lib/content/prompts";
 import { writerContext } from "@/lib/content/voice";
 import { FORMATS, type Format } from "@/lib/settings";
+import { EXTRA_FORMATS, isFormat } from "@/lib/formats";
 import { dailyPost } from "@/workflows/daily-post";
 import { replySuggestions } from "@/workflows/replies";
 
@@ -58,9 +59,9 @@ export async function saveEdit(draftId: number, text: string) {
   return msg;
 }
 
-export async function newDraft(topic?: string) {
+export async function newDraft(topic?: string, format?: string) {
   await guard();
-  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined }]);
+  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined, format: isFormat(format) ? format : undefined }]);
   revalidatePath("/drafts");
   return run.runId;
 }
@@ -98,14 +99,22 @@ export async function saveSettings(formData: FormData) {
     postsPerDay: Math.min(3, Math.max(1, num("postsPerDay", s.postsPerDay))),
     dailyXReadBudget: num("dailyXReadBudget", s.dailyXReadBudget),
     replySuggestionsPerDay: num("replySuggestionsPerDay", s.replySuggestionsPerDay),
-    linkPlacement: formData.get("linkPlacement") === "reply" ? "reply" : "post",
+    linkPlacement: formData.get("linkPlacement") === "reply" ? "reply" : formData.get("linkPlacement") === "post" ? "post" : "none",
     personalShare: Math.min(100, Math.max(0, num("personalShare", s.personalShare * 100))) / 100,
+    mix: normalizeMix(Object.fromEntries(EXTRA_FORMATS.map((f) => [f, Math.min(100, Math.max(0, num(`mix_${f}`, (s.mix[f] ?? 0) * 100))) / 100])) as Settings["mix"]),
     bannedPhrases: lines("bannedPhrases"),
     llmOrder: String(formData.get("llmOrder") || s.llmOrder.join(",")).split(",").map((x) => x.trim()) as Settings["llmOrder"],
     searchOrder: String(formData.get("searchOrder") || s.searchOrder.join(",")).split(",").map((x) => x.trim()) as Settings["searchOrder"],
   };
   for (const [k, v] of Object.entries(next)) await setSetting(k as keyof Settings, v as never);
   revalidatePath("/", "layout");
+}
+
+/** Shares can't add up to more than 100%: scale them down proportionally if they do. */
+function normalizeMix(mix: Settings["mix"]): Settings["mix"] {
+  const total = Object.values(mix).reduce((t, v) => t + v, 0);
+  if (total <= 1) return mix;
+  return Object.fromEntries(Object.entries(mix).map(([k, v]) => [k, Math.round((v / total) * 100) / 100])) as Settings["mix"];
 }
 
 export async function saveStyleCard(formData: FormData) {

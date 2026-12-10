@@ -23,7 +23,7 @@ export function publisherMode(): PublisherMode {
 /** Whether the app can change your X profile itself (only the official API allows it). */
 export const canEditProfile = () => publisherMode() === "xapi";
 
-export type PublishInput = { text: string; imageUrl?: string | null; selfReply?: string | null };
+export type PublishInput = { text: string; imageUrl?: string | null; selfReply?: string | null; thread?: string[] | null };
 export type PublishResult = {
   provider: PublisherMode;
   /** Known right away for xapi; for buffer once X confirms; for manual when you send the link. */
@@ -45,7 +45,7 @@ export async function publish(p: PublishInput): Promise<PublishResult> {
   if (provider === "xapi") {
     const { postTweet } = await import("../x/client");
     const png = p.imageUrl ? new Uint8Array(await (await fetch(p.imageUrl)).arrayBuffer()) : null;
-    const r = await postTweet({ text: p.text, png, selfReply: p.selfReply });
+    const r = await postTweet({ text: p.text, png, selfReply: p.selfReply, thread: p.thread });
     return { provider, ...r, externalId: null, handoff: false };
   }
   if (provider === "buffer") {
@@ -79,19 +79,22 @@ export type PostMetrics = {
  * - buffer: impressions/reposts from Buffer (refreshed ~daily) + live likes/replies from X's public embed data.
  * - manual: live likes/replies from the embed data, once you've sent the post's link.
  */
-export async function fetchMetrics(post: { provider: string; tweetId: string | null; externalId: string | null }): Promise<PostMetrics | null> {
+export async function fetchMetrics(post: { provider: string; tweetId: string | null; externalId: string | null }, ownReplies = 0): Promise<PostMetrics | null> {
   if (post.tweetId?.startsWith("dry-")) return null;
   if (post.provider === "xapi" && post.tweetId) {
     const { tweetMetrics } = await import("../x/client");
     return tweetMetrics(post.tweetId);
   }
-  const live = post.tweetId ? await publicCounts(post.tweetId).catch(() => null) : null;
+  const counted = post.tweetId ? await publicCounts(post.tweetId).catch(() => null) : null;
+  // The embed's reply count includes your own thread posts and source-link reply: those aren't engagement.
+  const live = counted ? { ...counted, replies: Math.max(0, counted.replies - ownReplies) } : null;
   const buffered = post.provider === "buffer" && post.externalId ? await bufferGetPost(post.externalId, true).catch(() => null) : null;
   const fromBuffer = buffered?.metrics?.length ? bufferMetrics(buffered.metrics) : null;
   if (!live && !fromBuffer) return null;
   const base = fromBuffer ?? { impressions: 0, likes: 0, replies: 0, reposts: 0, quotes: 0, bookmarks: 0, profileClicks: 0 };
   // Buffer lags by up to a day, the embed data is live: take the fresher (larger) count.
-  return { ...base, likes: Math.max(base.likes, live?.likes ?? 0), replies: Math.max(base.replies, live?.replies ?? 0) };
+  const bufferReplies = Math.max(0, base.replies - ownReplies);
+  return { ...base, likes: Math.max(base.likes, live?.likes ?? 0), replies: Math.max(bufferReplies, live?.replies ?? 0) };
 }
 
 /**

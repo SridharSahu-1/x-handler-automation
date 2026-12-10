@@ -13,6 +13,8 @@ import {
 export type SourceRef = { title: string; url: string; excerpt?: string; body?: string };
 export type Variant = {
   text: string;
+  /** Follow-up posts of a thread, in order (the first post is `text`). */
+  thread?: string[];
   selfReply?: string;
   asset?: AssetSpec | null;
   assetUrl?: string | null;
@@ -23,7 +25,10 @@ export type AssetSpec =
   | { kind: "code"; language: string; code: string; title?: string }
   | { kind: "list"; title: string; items: string[] }
   | { kind: "compare"; title: string; left: string; right: string; rows: [string, string, string][] }
-  | { kind: "headline"; kicker: string; title: string; points: string[]; source?: string };
+  | { kind: "headline"; kicker: string; title: string; points: string[]; source?: string }
+  | { kind: "meme"; layout: MemeLayout; title?: string; panels: { label: string; text: string }[] };
+/** approve: ❌/✅ rows · versus: expectation vs reality columns · dialogue: "PM: … / Me: …" chat. */
+export type MemeLayout = "approve" | "versus" | "dialogue";
 export type GateScores = {
   human: number;
   specificity: number;
@@ -32,6 +37,10 @@ export type GateScores = {
   originality?: number;
   /** 0-10: how much the post is about the author's own life/habits rather than the topic. */
   personal?: number;
+  /** 0-10: how funny it is to developers (memes and random posts). */
+  humor?: number;
+  /** 0-10: how sharp and credible it makes the author look. */
+  professional?: number;
   notes?: string;
 };
 

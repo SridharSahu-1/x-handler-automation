@@ -1,5 +1,6 @@
 import { createHook, getWorkflowMetadata, sleep } from "workflow";
 import type { Decision } from "@/lib/actions/drafts";
+import type { Format } from "@/lib/formats";
 import {
   isPausedStep,
   timingStep,
@@ -40,7 +41,7 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
  * → post at the slot (or on timeout if quality clears the bar) → metrics (or your rating) → bandit update.
  */
 export async function dailyPost(
-  opts: { manual?: boolean; forceTopic?: string; kind?: "daily" | "manual" | "intro"; offsetMinutes?: number } = {},
+  opts: { manual?: boolean; forceTopic?: string; format?: Format; kind?: "daily" | "manual" | "intro"; offsetMinutes?: number } = {},
 ) {
   "use workflow";
   const manual = !!opts.manual;
@@ -53,7 +54,7 @@ export async function dailyPost(
   const hook = createHook<Decision>({ token });
   const events = hook[Symbol.asyncIterator]();
 
-  let plan = await planStep(opts.forceTopic);
+  let plan = await planStep(opts.forceTopic, opts.format);
   let draftId = await buildDraft(plan, kind);
   await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot);
 
@@ -81,7 +82,7 @@ export async function dailyPost(
         return { status: "skipped", draftId };
       }
       await markStep(draftId, "skipped");
-      if (ev.reason === "topic") plan = await planStep(undefined);
+      if (ev.reason === "topic") plan = await planStep(undefined, opts.format);
       draftId = await buildDraft(plan, kind);
       await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot);
       continue;

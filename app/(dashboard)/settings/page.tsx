@@ -2,6 +2,14 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { Card, PageTitle, Skeleton, Button, inputCls } from "@/components/ui";
 import { getSettings } from "@/lib/settings";
+import { EXTRA_FORMATS } from "@/lib/formats";
+
+const MIX_HINTS: Record<(typeof EXTRA_FORMATS)[number], string> = {
+  thread: "Researched deep-dives, 4-7 posts. Threads earn bookmarks and follows.",
+  trending: "A take on what's trending on X or in tech news today.",
+  meme: "Dry, clever engineering wit with a card. Professional, never silly.",
+  random: "A short, quotable engineering insight. Plain text, no research.",
+};
 import { saveSettings } from "../actions";
 
 export default function Page() {
@@ -40,6 +48,16 @@ async function Body() {
           </Field>
         </div>
       </Card>
+      <Card title="Post mix">
+        <p className="mb-3 text-xs text-muted">Share of daily posts of each kind. The rest are research posts (tips, takes, news, lists…), where the learner picks the format. Telegram: /thread, /trend, /meme and /random make one on demand.</p>
+        <div className="grid gap-3 sm:grid-cols-4">
+          {EXTRA_FORMATS.map((f) => (
+            <Field key={f} label={`${f[0].toUpperCase()}${f.slice(1)} (%)`} hint={MIX_HINTS[f]}>
+              <input name={`mix_${f}`} type="number" min={0} max={100} defaultValue={Math.round((s.mix[f] ?? 0) * 100)} className={inputCls} />
+            </Field>
+          ))}
+        </div>
+      </Card>
       <Card title="Schedule & approval">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Daily slot (HH:mm)" hint="Cron starts at 16:30 IST; pick a slot after that."><input name="slotTime" defaultValue={s.slotTime} className={inputCls} /></Field>
@@ -47,8 +65,9 @@ async function Body() {
           <Field label="Random jitter (± minutes)" hint="So posts don't land at the exact same minute daily."><input name="jitterMinutes" type="number" defaultValue={s.jitterMinutes} className={inputCls} /></Field>
           <Field label="Posts per day" hint="Start at 1. The ranker decays repeated posts from the same author."><input name="postsPerDay" type="number" min={1} max={3} defaultValue={s.postsPerDay} className={inputCls} /></Field>
           <Field label="Manual draft approval timeout (minutes)"><input name="approvalTimeoutMinutes" type="number" defaultValue={s.approvalTimeoutMinutes} className={inputCls} /></Field>
-          <Field label="Source link" hint="Trend-based posts always carry their source link.">
+          <Field label="Source link" hint="Whether research posts carry a link to their source. Posts without links get more reach.">
             <select name="linkPlacement" defaultValue={s.linkPlacement} className={inputCls}>
+              <option value="none">No link</option>
               <option value="post">At the end of the post</option>
               <option value="reply">In the first reply</option>
             </select>
@@ -61,7 +80,7 @@ async function Body() {
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="LLM order" hint="Comma separated: gemini, groq, openrouter"><input name="llmOrder" defaultValue={s.llmOrder.join(", ")} className={inputCls} /></Field>
           <Field label="Search order" hint="Comma separated: tavily, exa, serper"><input name="searchOrder" defaultValue={s.searchOrder.join(", ")} className={inputCls} /></Field>
-          <Field label="Daily X read budget (posts)" hint="Reply suggestions read ~5 posts per target account at ~$0.005 each."><input name="dailyXReadBudget" type="number" defaultValue={s.dailyXReadBudget} className={inputCls} /></Field>
+          <Field label="Daily X read budget (posts)" hint="Paid X API only: reply suggestions read ~5 posts per target account at ~$0.005 each. Free mode finds posts through Exa instead."><input name="dailyXReadBudget" type="number" defaultValue={s.dailyXReadBudget} className={inputCls} /></Field>
           <Field label="Reply suggestions per day"><input name="replySuggestionsPerDay" type="number" defaultValue={s.replySuggestionsPerDay} className={inputCls} /></Field>
         </div>
       </Card>

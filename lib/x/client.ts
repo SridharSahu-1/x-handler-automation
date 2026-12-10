@@ -30,22 +30,26 @@ export async function uploadImage(png: Uint8Array): Promise<string> {
   return x().v2.uploadMedia(Buffer.from(png), { media_type: EUploadMimeType.Png, media_category: "tweet_image" });
 }
 
-export async function postTweet(input: { text: string; png?: Uint8Array | null; selfReply?: string | null }) {
+export async function postTweet(input: { text: string; png?: Uint8Array | null; selfReply?: string | null; thread?: string[] | null }) {
+  const rest = [...(input.thread ?? []), ...(input.selfReply ? [input.selfReply] : [])];
   if (isDryRun()) {
-    await log("x", `DRY_RUN: would post "${input.text.slice(0, 80)}..."`);
-    return { tweetId: `dry-${Date.now()}`, replyTweetId: input.selfReply ? `dry-reply-${Date.now()}` : null };
+    await log("x", `DRY_RUN: would post "${input.text.slice(0, 80)}..."${rest.length ? ` + ${rest.length} replies` : ""}`);
+    return { tweetId: `dry-${Date.now()}`, replyTweetId: rest.length ? `dry-reply-${Date.now()}` : null };
   }
   const mediaId = input.png ? await uploadImage(input.png) : null;
   const { data } = await x().v2.tweet({
     text: input.text,
     ...(mediaId ? { media: { media_ids: [mediaId] } } : {}),
   });
+  // Each follow-up replies to the previous one, so they read as one thread.
   let replyTweetId: string | null = null;
-  if (input.selfReply) {
-    const r = await x().v2.reply(input.selfReply, data.id);
-    replyTweetId = r.data.id;
+  let parent = data.id;
+  for (const t of rest) {
+    const r = await x().v2.reply(t, parent);
+    replyTweetId ??= r.data.id;
+    parent = r.data.id;
   }
-  await log("x", `posted ${data.id}`, { costUsd: 0.015 * (input.selfReply ? 2 : 1) });
+  await log("x", `posted ${data.id}${rest.length ? ` + ${rest.length} replies` : ""}`, { costUsd: 0.015 * (1 + rest.length) });
   return { tweetId: data.id, replyTweetId };
 }
 

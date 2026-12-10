@@ -1,4 +1,4 @@
-import { FORMATS, type Format } from "../settings";
+import { CORE_FORMATS, type CoreFormat } from "../formats";
 
 export type Arms = Record<string, { a: number; b: number }>;
 
@@ -33,16 +33,16 @@ export const armKey = (pillar: string, format: string) => `${pillar}|${format}`;
 export const PRIOR = { a: 2, b: 2 } as const;
 export const armTrials = (arm: { a: number; b: number } | undefined) => (arm ? arm.a + arm.b - PRIOR.a - PRIOR.b : 0);
 
-/** Thompson sampling over pillar×format, never repeating yesterday's format. */
+/** Thompson sampling over pillar×core format, never repeating yesterday's format. */
 export function chooseArm(
   arms: Arms,
   pillars: string[],
   opts: { avoidFormat?: string | null; availablePillars?: Set<string> } = {},
-): { pillar: string; format: Format } {
-  let best = { pillar: pillars[0], format: FORMATS[0] as Format, v: -1 };
+): { pillar: string; format: CoreFormat } {
+  let best = { pillar: pillars[0], format: CORE_FORMATS[0] as CoreFormat, v: -1 };
   for (const pillar of pillars) {
     if (opts.availablePillars && !opts.availablePillars.has(pillar)) continue;
-    for (const format of FORMATS) {
+    for (const format of CORE_FORMATS) {
       if (format === opts.avoidFormat) continue;
       const { a, b } = arms[armKey(pillar, format)] ?? PRIOR;
       const v = sampleBeta(a, b);
