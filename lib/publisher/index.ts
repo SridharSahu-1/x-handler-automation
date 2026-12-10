@@ -1,6 +1,6 @@
 import { optionalEnv, isDryRun } from "../env";
 import { log } from "../log";
-import { bufferCreatePost, bufferGetPost, bufferDeletePost, bufferMetrics, tweetIdFromUrl } from "./buffer";
+import { bufferCreatePost, bufferCreateThreadsPost, bufferThreadsChannelId, bufferGetPost, bufferDeletePost, bufferMetrics, tweetIdFromUrl } from "./buffer";
 import { publicCounts } from "./syndication";
 
 /**
@@ -60,6 +60,31 @@ export async function publish(p: PublishInput): Promise<PublishResult> {
     return { provider, tweetId: tweetIdFromUrl(post.externalLink), replyTweetId: null, externalId: post.id, handoff: false };
   }
   return { provider, tweetId: null, replyTweetId: null, externalId: null, handoff: true };
+}
+
+/**
+ * Copies a post (or thread) to Meta Threads through Buffer. Runs after the X post is out and never
+ * throws: a Threads problem must not make the X post look failed (that could double-post on X).
+ */
+export async function crossPostToThreads(p: { text: string; imageUrl?: string | null; thread?: string[] | null }): Promise<
+  { status: "posted"; id: string } | { status: "skipped"; why: string } | { status: "failed"; why: string }
+> {
+  if (!optionalEnv("BUFFER_API_KEY")) return { status: "skipped", why: "no Buffer key" };
+  if (isDryRun()) {
+    await log("threads", `DRY_RUN: would cross-post "${p.text.slice(0, 80)}..."`);
+    return { status: "skipped", why: "dry run" };
+  }
+  try {
+    if (!(await bufferThreadsChannelId())) return { status: "skipped", why: "no Threads channel in Buffer" };
+    const post = await bufferCreateThreadsPost(p);
+    if (post.status === "error") return { status: "failed", why: post.error?.message ?? "Buffer reported an error" };
+    await log("threads", `buffer post ${post.id} created (${post.status})`);
+    return { status: "posted", id: post.id };
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    await log("threads", `cross-post failed: ${why}`, { level: "warn" });
+    return { status: "failed", why };
+  }
 }
 
 /** Fills in the tweet id for a Buffer post that was still sending when we announced it. */

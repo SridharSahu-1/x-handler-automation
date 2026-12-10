@@ -171,6 +171,18 @@ async function afterOnboarding(ctx: Context) {
   );
 }
 
+/** One line for /status: whether posts also go to Threads. */
+async function threadsStatus(enabled: boolean) {
+  if (!optionalEnv("BUFFER_API_KEY")) return "";
+  if (!enabled) return "Threads: off (Settings → Also post to Threads)";
+  try {
+    const { bufferThreadsChannelId } = await import("../publisher/buffer");
+    return (await bufferThreadsChannelId()) ? "Threads: ✅ connected, every post is copied there" : "Threads: not connected in Buffer";
+  } catch (e) {
+    return `Threads: couldn't check Buffer (${e instanceof Error ? e.message.slice(0, 80) : e})`;
+  }
+}
+
 function escapeHtml(s: string) {
   return s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 }
@@ -265,6 +277,7 @@ export function getBot() {
         s.paused ? "⏸ PAUSED" : "▶️ Running",
         isDryRun() ? "🧪 DRY_RUN on (not posting to X)" : "",
         `Posting via: ${{ xapi: "X API", buffer: "Buffer (free)", manual: "you (I prepare it, you tap post)" }[publisherMode()]}`,
+        await threadsStatus(s.crossPostThreads),
         `Next slot: ${fmtLocal(next, s.timezone)}`,
         pending ? `Pending draft: #${pending.id}` : "No pending draft",
         lastPost ? `Last post: #${lastPost.id} at ${fmtLocal(lastPost.postedAt, s.timezone)}` : "No posts yet",

@@ -99,6 +99,7 @@ export async function saveSettings(formData: FormData) {
     postsPerDay: Math.min(3, Math.max(1, num("postsPerDay", s.postsPerDay))),
     dailyXReadBudget: num("dailyXReadBudget", s.dailyXReadBudget),
     replySuggestionsPerDay: num("replySuggestionsPerDay", s.replySuggestionsPerDay),
+    crossPostThreads: formData.get("crossPostThreads") === "on",
     linkPlacement: formData.get("linkPlacement") === "reply" ? "reply" : formData.get("linkPlacement") === "post" ? "post" : "none",
     personalShare: Math.min(100, Math.max(0, num("personalShare", s.personalShare * 100))) / 100,
     mix: normalizeMix(Object.fromEntries(EXTRA_FORMATS.map((f) => [f, Math.min(100, Math.max(0, num(`mix_${f}`, (s.mix[f] ?? 0) * 100))) / 100])) as Settings["mix"]),

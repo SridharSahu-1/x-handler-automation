@@ -27,6 +27,8 @@ export type Settings = {
   bandit: Record<string, { a: number; b: number }>; // `${pillar}|${format}` -> Beta(a,b)
   /** Share (0-1) of posts that are threads, trending takes, memes and random thoughts; the rest are research posts. */
   mix: Mix;
+  /** Also publish every post to Meta Threads (needs a Threads channel in Buffer). */
+  crossPostThreads: boolean;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -54,6 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onboarded: false,
   bandit: {},
   mix: DEFAULT_MIX,
+  crossPostThreads: true,
 };
 
 export async function getSettings(): Promise<Settings> {

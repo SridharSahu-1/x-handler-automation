@@ -72,6 +72,9 @@ async function Body() {
               <option value="reply">In the first reply</option>
             </select>
           </Field>
+          <Field label="Also post to Threads" hint="Copies every post (and thread) to your Threads account through Buffer. Needs Threads connected in Buffer.">
+            <span className="flex items-center gap-2 text-sm"><input name="crossPostThreads" type="checkbox" defaultChecked={s.crossPostThreads} /> Cross-post to Threads</span>
+          </Field>
           <Field label="Personal posts (%)" hint="How often a post may use your own work experience. The rest are professional takes on trending topics. Your private life is never used."><input name="personalShare" type="number" min={0} max={100} defaultValue={Math.round(s.personalShare * 100)} className={inputCls} /></Field>
           <Field label="Auto-post bar (critic 'human' score 0-10)" hint="If you don't respond by the slot, it posts only if the draft scores at least this and passed every gate."><input name="autoPostThreshold" type="number" min={0} max={10} defaultValue={s.autoPostThreshold} className={inputCls} /></Field>
         </div>

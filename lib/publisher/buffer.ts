@@ -33,22 +33,61 @@ export type BufferPost = {
 
 const POST_FIELDS = "id status externalLink error { message }";
 
-let _channel: string | null = null;
-/** Your connected X channel: BUFFER_CHANNEL_ID, or the first connected twitter channel on the account. */
-export async function bufferChannelId(): Promise<string> {
-  if (_channel) return _channel;
-  const fixed = optionalEnv("BUFFER_CHANNEL_ID");
-  if (fixed) return (_channel = fixed);
+/** The first connected channel of a service ("twitter", "threads", ...) on the Buffer account. */
+async function findChannel(service: string): Promise<string | null> {
   const { account } = await bufferGql<{ account: { organizations: { id: string }[] } }>("{ account { organizations { id } } }");
   for (const org of account.organizations) {
     const { channels } = await bufferGql<{ channels: { id: string; service: string; isDisconnected: boolean }[] }>(
       "query($org: OrganizationId!) { channels(input: { organizationId: $org }) { id service isDisconnected } }",
       { org: org.id },
     );
-    const ch = channels.find((c) => c.service === "twitter" && !c.isDisconnected);
-    if (ch) return (_channel = ch.id);
+    const ch = channels.find((c) => c.service === service && !c.isDisconnected);
+    if (ch) return ch.id;
   }
+  return null;
+}
+
+let _channel: string | null = null;
+/** Your connected X channel: BUFFER_CHANNEL_ID, or the first connected twitter channel on the account. */
+export async function bufferChannelId(): Promise<string> {
+  if (_channel) return _channel;
+  const fixed = optionalEnv("BUFFER_CHANNEL_ID");
+  if (fixed) return (_channel = fixed);
+  const found = await findChannel("twitter");
+  if (found) return (_channel = found);
   throw new Error("No connected X channel in Buffer. Connect your X account at buffer.com first.");
+}
+
+let _threadsChannel: string | null | undefined;
+/** Your connected Threads channel: BUFFER_THREADS_CHANNEL_ID, or found on the account; null if none. */
+export async function bufferThreadsChannelId(): Promise<string | null> {
+  if (_threadsChannel !== undefined) return _threadsChannel;
+  const fixed = optionalEnv("BUFFER_THREADS_CHANNEL_ID");
+  if (fixed) return (_threadsChannel = fixed);
+  const found = await findChannel("threads");
+  // A missing channel isn't cached, so connecting one later works without a redeploy.
+  if (found) _threadsChannel = found;
+  return found;
+}
+
+/** Threads (Meta) post input. A chain goes in metadata.threads.thread, root post included. */
+export function bufferThreadsInput(channelId: string, p: { text: string; imageUrl?: string | null; thread?: string[] | null }) {
+  const assets = p.imageUrl ? [{ image: { url: p.imageUrl } }] : [];
+  const rest = (p.thread ?? []).filter((t) => t.trim());
+  return {
+    channelId,
+    text: p.text,
+    schedulingType: "automatic",
+    mode: "shareNow",
+    assets,
+    ...(rest.length ? { metadata: { threads: { thread: [{ text: p.text, assets }, ...rest.map((text) => ({ text, assets: [] }))] } } } : {}),
+  };
+}
+
+export async function bufferCreateThreadsPost(p: { text: string; imageUrl?: string | null; thread?: string[] | null }): Promise<BufferPost> {
+  const channelId = await bufferThreadsChannelId();
+  if (!channelId) throw new Error("No Threads channel connected in Buffer.");
+  return createPost(bufferThreadsInput(channelId, p));
 }
 
 /** Builds the createPost input. Thread follow-ups and the self-reply go out as the next items of an X thread. */
@@ -68,7 +107,10 @@ export function bufferPostInput(channelId: string, p: { text: string; imageUrl?:
 }
 
 export async function bufferCreatePost(p: { text: string; imageUrl?: string | null; selfReply?: string | null; thread?: string[] | null }): Promise<BufferPost> {
-  const input = bufferPostInput(await bufferChannelId(), p);
+  return createPost(bufferPostInput(await bufferChannelId(), p));
+}
+
+async function createPost(input: Record<string, unknown>): Promise<BufferPost> {
   const { createPost } = await bufferGql<{ createPost: { __typename: string; post?: BufferPost; message?: string } }>(
     `mutation($input: CreatePostInput!) { createPost(input: $input) { __typename ... on PostActionSuccess { post { ${POST_FIELDS} } } ... on MutationError { message } } }`,
     { input },

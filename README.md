@@ -158,6 +158,14 @@ Change the shares in **Settings → Post mix**. Ask for one any time with `/thre
 or the format picker next to **New draft now**. To edit a thread, put a line with just `---` between posts;
 sending a single post changes only the first one.
 
+## Cross-posting to Threads (Meta)
+
+Connect Threads in Buffer (Channels → Connect → Threads; the free plan has 3 channels). Every post that goes out on X
+is then copied to Threads through Buffer, threads as Threads chains, with the same image. It runs after the X post
+is out and never blocks it: if Threads fails, X is unaffected and Telegram tells you why. `/status` shows whether
+Threads is connected; switch it off in Settings → Also post to Threads. Optional `BUFFER_THREADS_CHANNEL_ID` pins
+the channel. Metrics and the reply radar stay X-only.
+
 ## Reply radar
 
 Replies on other people's posts are how a 0-follower account gets seen. Three times a day (09:00, 16:30 and 21:00 IST,

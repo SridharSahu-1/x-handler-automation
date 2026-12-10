@@ -2,7 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { resumeHook } from "workflow/api";
 import { FatalError } from "workflow";
 import { db, schema } from "../db";
-import { publish, unpublish, postUrl } from "../publisher";
+import { publish, unpublish, postUrl, crossPostToThreads } from "../publisher";
 import { embedText } from "../llm";
 import { fitsTweet } from "../content/length";
 import { log } from "../log";
@@ -129,6 +129,14 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     })
     .returning();
   await setDraftStatus(draftId, "posted");
+  // Last, and best effort: the X post is already recorded, so a retry can't repeat it.
+  if ((await getSettings()).crossPostThreads) {
+    const r = await crossPostToThreads({ text, thread, imageUrl: v?.assetUrl ?? null });
+    if (r.status !== "skipped") {
+      const { notify } = await import("../telegram/send");
+      await notify(r.status === "posted" ? `🧵 Post #${post.id} also went to Threads.` : `⚠️ Post #${post.id} is on X, but Threads failed: ${r.why.slice(0, 200).replace(/[<>&]/g, "")}`);
+    }
+  }
   return post.id;
 }
 
