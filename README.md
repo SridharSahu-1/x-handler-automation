@@ -173,7 +173,15 @@ and on `/replies`) the app searches Exa's index of X for posts about your pillar
 by how fast they're going viral (likes per hour, from X's public embed data), drafts sharp, professional replies, and
 sends the best to Telegram with
 **Reply on X** (X's reply box, pre-filled) and **Open post**. You press Post. Needs only `EXA_API_KEY`
-(free tier); without it you get a list of accounts to check and can paste any post link instead.
+(free tier), or better, `MONID_API_KEY`: with it the radar uses Monid's free X search (real like and view
+counts; searches are in Settings → `radarQueries`). Without either you get a list of accounts to check and can paste
+any post link instead.
+
+### Comments on your posts (free, via Monid)
+1 hour and 6 hours after each post, and with every radar run, the app reads the replies to your posts from the last
+2 days (Monid's free X tools), skips your own, and sends each new comment to Telegram with drafted replies and a
+**Reply** button. `/comments` checks right now. `/status` and the weekly digest show your follower count.
+Only Monid's free tools are used; they share a daily limit, and the app falls back quietly when it's hit.
 
 Why it never posts the replies itself: X's automation rules ban automated replies based on keyword searches, and
 auto-commenting on viral posts is exactly what its spam detection looks for. One tap per reply keeps the account safe.

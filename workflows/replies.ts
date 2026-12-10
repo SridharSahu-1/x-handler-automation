@@ -46,8 +46,15 @@ async function nudgeStep(found: number) {
   );
 }
 
+async function commentsStep() {
+  "use step";
+  const { checkComments } = await import("@/lib/actions/comments");
+  return checkComments();
+}
+
 export async function replySuggestions() {
   "use workflow";
+  await commentsStep();
   const n = await suggestStep();
   if (n > 0) await sendSuggestionsStep();
   else if (n !== OFF) await nudgeStep(n);

@@ -19,6 +19,7 @@ import {
   publisherModeStep,
   resolveTweetStep,
   askRatingStep,
+  commentsStep,
 } from "./steps";
 
 type Timeout = { action: "timeout" };
@@ -115,8 +116,10 @@ export async function dailyPost(
   if (mode === "xapi") {
     await sleep("1h");
     await metricsStep(postId, "1h");
+    await commentsStep(postId);
     await sleep("5h");
     await metricsStep(postId, "6h");
+    await commentsStep(postId);
     await sleep("18h");
     await metricsStep(postId, "24h");
     await banditStep(postId);
@@ -126,8 +129,10 @@ export async function dailyPost(
     await resolveTweetStep(postId);
     await sleep("50m");
     await metricsStep(postId, "1h");
+    await commentsStep(postId);
     await sleep("5h");
     await metricsStep(postId, "6h");
+    await commentsStep(postId);
     await sleep("20h");
     await metricsStep(postId, "24h");
     await banditStep(postId);
@@ -137,8 +142,10 @@ export async function dailyPost(
     // Manual: numbers appear once you've pasted the post's link; without it, a 1-tap rating teaches the bandit.
     await sleep("1h");
     await metricsStep(postId, "1h");
+    await commentsStep(postId);
     await sleep("5h");
     await metricsStep(postId, "6h");
+    await commentsStep(postId);
     await sleep("18h");
     const score = await metricsStep(postId, "24h");
     if (score === null) await askRatingStep(postId);

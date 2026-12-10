@@ -183,6 +183,13 @@ export async function askRatingStep(postId: number) {
   await notify(`📊 How did post #${postId} do after a day?${p.tweetId ? `\n${postUrl(p.tweetId)}` : ""}\n💀 flopped · 😐 meh · 👍 decent · 🔥 popped off`, kb);
 }
 
+/** New comments on this post, with drafted replies (free, via Monid). */
+export async function commentsStep(postId: number) {
+  "use step";
+  const { checkComments } = await import("@/lib/actions/comments");
+  return checkComments({ postIds: [postId] });
+}
+
 export async function banditStep(postId: number) {
   "use step";
   await updateBanditFor(postId);
@@ -204,9 +211,13 @@ export async function weeklyDigestStep() {
     .sort((a, b) => b.mean - a.mean)
     .slice(0, 3);
   const totalImpr = rows.reduce((t, r) => t + (r.m?.impressions ?? 0), 0);
+  const { hasMonid, xProfile } = await import("@/lib/research/monid");
+  const { myHandle } = await import("@/lib/actions/comments");
+  const handle = hasMonid() ? await myHandle().catch(() => "") : "";
+  const profile = handle ? await xProfile(handle).catch(() => null) : null;
   await notify(
     [
-      `🗓 <b>Weekly digest</b>: ${recent.length} posts, ${totalImpr} impressions`,
+      `🗓 <b>Weekly digest</b>: ${recent.length} posts, ${totalImpr} impressions${profile ? `, ${profile.followers} followers` : ""}`,
       rows[0] ? `🏆 Best: "${esc(rows[0].p.text.slice(0, 120))}" (${rows[0].m?.impressions ?? 0} impr)` : "",
       rows.length > 1 ? `📉 Weakest: "${esc(rows.at(-1)!.p.text.slice(0, 80))}"` : "",
       arms.length ? `What's working: ${esc(arms.map((a) => `${a.k} (${Math.round(a.mean * 100)}%)`).join(", "))}` : "Not enough data yet; still exploring formats.",

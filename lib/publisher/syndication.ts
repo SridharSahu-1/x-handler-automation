@@ -9,12 +9,12 @@ export function syndicationToken(id: string) {
   return ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
 }
 
-export async function publicCounts(tweetId: string): Promise<{ likes: number; replies: number } | null> {
+export async function publicCounts(tweetId: string): Promise<{ likes: number; replies: number; author?: string } | null> {
   const res = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&lang=en&token=${syndicationToken(tweetId)}`, {
     headers: { "User-Agent": UA },
   });
   if (!res.ok) return null;
-  const d = (await res.json().catch(() => null)) as { __typename?: string; favorite_count?: number; conversation_count?: number } | null;
+  const d = (await res.json().catch(() => null)) as { __typename?: string; favorite_count?: number; conversation_count?: number; user?: { screen_name?: string } } | null;
   if (!d || d.__typename !== "Tweet") return null;
-  return { likes: d.favorite_count ?? 0, replies: d.conversation_count ?? 0 };
+  return { likes: d.favorite_count ?? 0, replies: d.conversation_count ?? 0, author: d.user?.screen_name };
 }

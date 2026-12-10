@@ -4,6 +4,7 @@ import { db, schema } from "../db";
 import { llmObject } from "../llm";
 import { writerContext } from "../content/voice";
 import { exaPosts } from "../research/exa";
+import { hasMonid, xSearch } from "../research/monid";
 import { publicCounts } from "../publisher/syndication";
 import { optionalEnv } from "../env";
 import { WRITER_SYSTEM } from "../content/prompts";
@@ -62,6 +63,10 @@ async function candidatesFromTargets(budget: number, already: Set<string>): Prom
  * front of more people; mega-viral ones bury it, so those rank lower.
  */
 async function candidatesFromSearch(pillars: string[], already: Set<string>): Promise<Candidate[]> {
+  if (hasMonid()) {
+    const viaX = await candidatesFromXSearch(already);
+    if (viaX.length) return viaX;
+  }
   const mine = new Set((await db().select({ t: schema.posts.tweetId }).from(schema.posts)).map((r) => r.t).filter(Boolean));
   const targets = new Set((await db().select({ h: schema.replyTargets.handle }).from(schema.replyTargets)).map((r) => r.h.toLowerCase()));
   const found = new Map<string, Candidate>();
@@ -93,6 +98,35 @@ async function candidatesFromSearch(pillars: string[], already: Set<string>): Pr
   const velocity = (c: Candidate) => (c.likes ?? 0) / Math.max(1, c.ageH);
   const rank = (c: Candidate) => Math.log10(velocity(c) + 1) * 2 + (targets.has(c.handle.toLowerCase()) ? 0.5 : 0);
   const sorted = list.sort((a, b) => rank(b) - rank(a));
+  const viral = sorted.filter((c) => (c.likes ?? 0) >= VIRAL_MIN_LIKES);
+  return viral.length ? viral : sorted;
+}
+
+/**
+ * Free X search through Monid: real like and view counts, no X API. Ranked by how fast each post
+ * is gaining likes; posts by you, replies, and stale posts are dropped.
+ */
+async function candidatesFromXSearch(already: Set<string>): Promise<Candidate[]> {
+  const s = await getSettings();
+  const me = s.xHandle.toLowerCase();
+  const mine = new Set((await db().select({ t: schema.posts.tweetId }).from(schema.posts)).map((r) => r.t).filter(Boolean));
+  const targets = new Set((await db().select({ h: schema.replyTargets.handle }).from(schema.replyTargets)).map((r) => r.h.toLowerCase()));
+  const found = new Map<string, Candidate & { views: number }>();
+  for (const q of s.radarQueries) {
+    try {
+      for (const p of await xSearch(q, { days: 1 })) {
+        const ageH = p.postedAt ? (Date.now() - p.postedAt.getTime()) / 36e5 : 99;
+        if (ageH > 24 || already.has(p.id) || mine.has(p.id) || found.has(p.id) || p.handle.toLowerCase() === me) continue;
+        if (p.text.startsWith("@") || p.text.length < 40) continue;
+        found.set(p.id, { handle: p.handle, id: p.id, text: p.text, ageH, likes: p.likes, views: p.views });
+      }
+    } catch (e) {
+      await log("replies", `x search failed for "${q}": ${e instanceof Error ? e.message : e}`, { level: "warn" });
+    }
+  }
+  const velocity = (c: Candidate & { views: number }) => ((c.likes ?? 0) + c.views / 100) / Math.max(1, c.ageH);
+  const rank = (c: Candidate & { views: number }) => Math.log10(velocity(c) + 1) * 2 + (targets.has(c.handle.toLowerCase()) ? 0.5 : 0);
+  const sorted = [...found.values()].sort((a, b) => rank(b) - rank(a));
   const viral = sorted.filter((c) => (c.likes ?? 0) >= VIRAL_MIN_LIKES);
   return viral.length ? viral : sorted;
 }
@@ -131,7 +165,7 @@ export async function generateReplySuggestions(): Promise<number> {
 }
 
 /** Whether fresh posts can be found without the X API. */
-export const canSearchPosts = () => !!(optionalEnv("EXA_API_KEY") || optionalEnv("TAVILY_API_KEY"));
+export const canSearchPosts = () => hasMonid() || !!(optionalEnv("EXA_API_KEY") || optionalEnv("TAVILY_API_KEY"));
 
 /** Replies use the same creative voice as posts, plus the author's work facts (replies are where experience shows). */
 const replyContext = () => writerContext(true);

@@ -29,6 +29,10 @@ export type Settings = {
   mix: Mix;
   /** Also publish every post to Meta Threads (needs a Threads channel in Buffer). */
   crossPostThreads: boolean;
+  /** Keyword searches the reply radar runs on X (Google syntax: OR, quotes). */
+  radarQueries: string[];
+  /** Your X handle, learned from your own posts; used to tell your replies from other people's. */
+  xHandle: string;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -57,6 +61,8 @@ export const DEFAULT_SETTINGS: Settings = {
   bandit: {},
   mix: DEFAULT_MIX,
   crossPostThreads: true,
+  radarQueries: ["AI coding agents", "LLM developers", "TypeScript OR React OR Next.js", "software engineering", "developer tools open source", "system design"],
+  xHandle: "",
 };
 
 export async function getSettings(): Promise<Settings> {

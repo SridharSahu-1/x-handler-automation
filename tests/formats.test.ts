@@ -38,7 +38,7 @@ describe("text that Postgres accepts", () => {
     const { PGlite } = await import("@electric-sql/pglite");
     const pg = new PGlite();
     await expect(pg.query("select $1::jsonb", [JSON.stringify([{ body: cut }])])).resolves.toBeTruthy();
-  });
+  }, 30_000); // boots an embedded Postgres
 });
 
 describe("writer output", () => {

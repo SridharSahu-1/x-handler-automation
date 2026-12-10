@@ -171,6 +171,20 @@ async function afterOnboarding(ctx: Context) {
   );
 }
 
+/** Followers right now, from the public profile (free via Monid). */
+async function followersLine() {
+  try {
+    const { hasMonid, xProfile } = await import("../research/monid");
+    const { myHandle } = await import("../actions/comments");
+    if (!hasMonid()) return "";
+    const handle = await myHandle();
+    const p = handle ? await xProfile(handle) : null;
+    return p ? `Followers: ${p.followers} · following ${p.following} (@${p.handle})` : "";
+  } catch {
+    return "";
+  }
+}
+
 /** One line for /status: whether posts also go to Threads. */
 async function threadsStatus(enabled: boolean) {
   if (!optionalEnv("BUFFER_API_KEY")) return "";
@@ -278,6 +292,7 @@ export function getBot() {
         isDryRun() ? "🧪 DRY_RUN on (not posting to X)" : "",
         `Posting via: ${{ xapi: "X API", buffer: "Buffer (free)", manual: "you (I prepare it, you tap post)" }[publisherMode()]}`,
         await threadsStatus(s.crossPostThreads),
+        await followersLine(),
         `Next slot: ${fmtLocal(next, s.timezone)}`,
         pending ? `Pending draft: #${pending.id}` : "No pending draft",
         lastPost ? `Last post: #${lastPost.id} at ${fmtLocal(lastPost.postedAt, s.timezone)}` : "No posts yet",
@@ -312,9 +327,19 @@ export function getBot() {
   });
 
   bot.command("comments", async (ctx) => {
-    await setBotState(String(ctx.chat.id), "comments");
     const tweetId = tweetIdFromUrl(ctx.match?.trim() ?? "");
-    if (tweetId) return sendCommentIdeas(ctx, tweetId);
+    if (tweetId) {
+      await setBotState(String(ctx.chat.id), "comments");
+      return sendCommentIdeas(ctx, tweetId);
+    }
+    const { hasMonid } = await import("../research/monid");
+    if (hasMonid()) {
+      await ctx.reply("Checking your last 2 days of posts for new comments…");
+      const { checkComments } = await import("../actions/comments");
+      const n = await checkComments();
+      return ctx.reply(n ? `Found ${n} new comment${n > 1 ? "s" : ""}; reply ideas are above.` : "No new comments from others on your recent posts. (I also check automatically 1h and 6h after each post.)");
+    }
+    await setBotState(String(ctx.chat.id), "comments");
     const posts = await db().select().from(schema.posts).orderBy(desc(schema.posts.id)).limit(10);
     const kb = new InlineKeyboard();
     for (const post of posts.filter((p) => p.tweetId && !p.tweetId.startsWith("dry-") && !p.deleted).slice(0, 4)) {
