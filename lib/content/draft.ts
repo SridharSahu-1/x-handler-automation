@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { llmObject } from "../llm";
-import { WRITER_SYSTEM, FORMAT_GUIDES, PERSONAL_NOTE, SHAPE_NOTES } from "./prompts";
+import { WRITER_SYSTEM, FORMAT_GUIDES, PERSONAL_NOTE, SHAPE_NOTES, DESI_BRIEF, HINGLISH_NOTE } from "./prompts";
 import type { Format } from "../settings";
 import type { Variant, AssetSpec } from "../db/schema";
 
@@ -78,6 +78,8 @@ export const variantsSchema = z.object({ variants: z.array(variantSchema).descri
 const ASSET_RULE =
   "Every variant needs an image asset, the one that fits best: code (tip-code, real snippet), list (cheat-sheets), compare (X vs Y), headline (the key stat/claim + 2-3 facts; the default for news and takes). Asset facts must come from the sources.";
 
+const writerSystem = (hinglish?: boolean) => `${WRITER_SYSTEM}\n\n${DESI_BRIEF}${hinglish ? `\n\n${HINGLISH_NOTE}` : ""}`;
+
 export async function writeVariants(input: {
   voice: string;
   pillar: string;
@@ -86,12 +88,13 @@ export async function writeVariants(input: {
   sourcesText: string;
   avoid: string[];
   personal?: boolean;
+  hinglish?: boolean;
 }): Promise<Variant[]> {
   // Threads are 4-7 posts each: two variants keep the output inside free-tier token budgets.
   const n = input.format === "thread" ? 2 : 3;
   const { variants } = await llmObject({
     schema: variantsSchema,
-    system: WRITER_SYSTEM,
+    system: writerSystem(input.hinglish),
     temperature: 0.9,
     prompt: `${input.voice ? `${input.voice}\n` : ""}${input.personal ? `\n${PERSONAL_NOTE}\n` : ""}
 PILLAR: ${input.pillar}
@@ -110,10 +113,10 @@ Write ${n} genuinely different variants (different hooks/angles, not rephrasings
   return variants.slice(0, n).map((v) => toVariant(v, input.format));
 }
 
-export async function rewriteVariant(v: Variant, problems: string[], ctx: { voice: string; sourcesText: string; format: Format; personal?: boolean }) {
+export async function rewriteVariant(v: Variant, problems: string[], ctx: { voice: string; sourcesText: string; format: Format; personal?: boolean; hinglish?: boolean }) {
   const { variant } = await llmObject({
     schema: z.object({ variant: variantSchema }),
-    system: WRITER_SYSTEM,
+    system: writerSystem(ctx.hinglish),
     temperature: 0.7,
     prompt: `${ctx.voice}
 

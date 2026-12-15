@@ -21,6 +21,8 @@ export type Settings = {
   dailyXReadBudget: number;
   replySuggestionsPerDay: number;
   personalShare: number;
+  /** Share (0-1) of casual posts (memes, random, trending, takes, questions) written in Hinglish. */
+  hinglishShare: number;
   /** Where the source link goes: nowhere (default), end of the post, or the first reply. */
   linkPlacement: "none" | "post" | "reply";
   onboarded: boolean;
@@ -56,12 +58,17 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyXReadBudget: 30,
   replySuggestionsPerDay: 4,
   personalShare: 0.15,
+  hinglishShare: 0.4,
   linkPlacement: "none",
   onboarded: false,
   bandit: {},
   mix: DEFAULT_MIX,
   crossPostThreads: true,
-  radarQueries: ["AI coding agents", "LLM developers", "TypeScript OR React OR Next.js", "software engineering", "developer tools open source", "system design"],
+  radarQueries: [
+    "AI coding agents", "TypeScript OR React OR Next.js", "software engineering", "developer tools open source",
+    "developersIndia OR \"indian developers\"", "Bengaluru OR Bangalore developer", "placement OR internship OR LPA software",
+    "notice period OR appraisal OR hike developer", "Indian startup tech",
+  ],
   xHandle: "",
 };
 

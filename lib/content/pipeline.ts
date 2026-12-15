@@ -1,8 +1,8 @@
 import { and, desc, eq, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, type Format } from "../settings";
-import { isLight, isCoreFormat, pickExtraFormat, type ExtraFormat } from "../formats";
-import { collectTrends, recentUnusedTrends, isHotSource } from "../trends";
+import { isLight, isCoreFormat, pickExtraFormat, usesHinglish, type ExtraFormat } from "../formats";
+import { collectTrends, recentUnusedTrends, isHotSource, DESI_PILLAR } from "../trends";
 import { chooseArm } from "./bandit";
 import { buildSourcePack } from "./research";
 import { writerContext } from "./voice";
@@ -34,6 +34,29 @@ export const EVERYDAY_THEMES = [
   "reading your own old code", "on-call alerts", "tabs vs spaces style arguments", "timezones and dates", "caching bugs",
 ] as const;
 
+/** Everyday Indian life, not about tech: what memes are about. */
+export const INDIAN_MEME_THEMES = [
+  "Mummy's reaction when you say you're not hungry", "relatives at a wedding asking 'shaadi kab?'", "Sharma ji ka beta",
+  "board exam results day", "Monday morning vs Friday evening", "salary credited and gone in 3 days (EMI, rent, Swiggy)",
+  "monsoon: Instagram vs real roads", "auto driver: 'meter se nahi jaayega'", "Delhi winter and pollution", "Mumbai local at 9am",
+  "Bengaluru traffic: 'just 5 km, 1 hour'", "chai vs coffee people", "cricket: India needs 12 off the last over", "Bollywood sequel nobody asked for",
+  "gym joined on 1 January, last visit 3 January", "Diwali cleaning with Mummy", "the steel box full of sewing kit instead of biscuits",
+  "Indian dad and the AC temperature", "group trip plan that never happens", "online sale: 'original price ₹9,999'", "fixing everything with Dettol/Vicks/haldi",
+  "'5 minute mein aa raha hoon'", "the WhatsApp family group good morning messages", "hostel/PG life and Maggi at 2am", "train tatkal booking at 10:00:01",
+  "wedding season: 7 functions, 1 kurta", "Swiggy delivery guy is 'arriving in 2 mins' for 20 mins", "power cut during the match", "UPI 'payment pending' panic",
+] as const;
+
+/** Indian dev life: what the main audience relates to. Used for about half the memes and random posts. */
+export const DESI_THEMES = [
+  "90-day notice period", "appraisal season and the 4% hike", "CTC vs in-hand salary", "service company bench and training",
+  "campus placements and the dream company", "leetcode grind before interviews", "late-night calls with US clients",
+  "\"do the needful\" / \"kindly revert\" emails", "\"small change only\" from the client", "Bengaluru traffic on Outer Ring Road",
+  "chai break that turns into a design discussion", "relatives asking about salary and 'government job'", "WFH vs return to office",
+  "startup that calls itself a family", "manager says 'quick call?'", "Swiggy order at 1am during a release", "office Wi-Fi vs Jio hotspot",
+  "festival sale sites crashing on launch day", "UPI working faster than your own backend", "cricket match during sprint review",
+  "Monday standup after a long weekend", "Diwali/Holi leave approval", "interviewer asking DSA for a CRUD job", "'fresher with 3 years experience' job posts",
+] as const;
+
 const pick = <T,>(xs: readonly T[]) => xs[Math.floor(Math.random() * xs.length)];
 
 /**
@@ -53,7 +76,10 @@ export async function planTopic(opts: { forceTopic?: string; format?: Format } =
     return { pillar, format: f, topic: opts.forceTopic, trendId: null, url, research: f !== "random" };
   }
   if (extra === "random") {
-    return { pillar: pick(s.pillars), format: "random", topic: `Anything a sharp dev would think about today. One idea to start from if nothing better comes: ${pick(EVERYDAY_THEMES)}`, trendId: null, url: null };
+    // Like a real person's timeline: half everyday life, half work.
+    const r = Math.random();
+    const seed = r < 0.5 ? pick(INDIAN_MEME_THEMES) : r < 0.75 ? pick(DESI_THEMES) : pick(EVERYDAY_THEMES);
+    return { pillar: r < 0.5 ? DESI_PILLAR : pick(s.pillars), format: "random", topic: `Anything a real person would tweet today, everyday life or work. One idea to start from if nothing better comes: ${seed}`, trendId: null, url: null };
   }
   let trends = await recentUnusedTrends(20);
   if (trends.length < 5) {
@@ -71,13 +97,17 @@ export async function planTopic(opts: { forceTopic?: string; format?: Format } =
   }
   if (extra === "thread") {
     // Threads need substance: the best-scored fresh story with a readable article.
-    if (trends[0]) return fromTrend(trends[0], "thread");
+    const deep = trends.find((t) => t.pillar !== DESI_PILLAR);
+    if (deep) return fromTrend(deep, "thread");
     return { pillar: pick(s.pillars), format: "thread", topic: `A specific, currently debated ${pick(s.pillars)} topic developers are discussing this month`, trendId: null, url: null };
   }
   if (extra === "meme") {
-    // Half the memes riff on today's news (topical humour travels further), half on timeless dev pain.
-    if (trends[0] && Math.random() < 0.5) return fromTrend(trends[0], "meme");
-    return { pillar: pick(s.pillars), format: "meme", topic: pick(EVERYDAY_THEMES), trendId: null, url: null };
+    // Memes are general Indian humour, not dev jokes: whatever the internet is memeing today
+    // (an outage, a trailer, a CEO scandal, a cricket moment), otherwise a timeless desi-life situation.
+    // A meme wave that's still rising is worth far more than an evergreen joke: use it most of the time.
+    const viral = trends.find((t) => t.pillar === DESI_PILLAR && t.source === "memes") ?? trends.find((t) => t.pillar === DESI_PILLAR);
+    if (viral && Math.random() < 0.75) return fromTrend(viral, "meme");
+    return { pillar: DESI_PILLAR, format: "meme", topic: pick(INDIAN_MEME_THEMES), trendId: null, url: null };
   }
   const [last] = await db().select().from(schema.drafts).where(eq(schema.drafts.status, "posted")).orderBy(desc(schema.drafts.id)).limit(1);
   // Trending topics first: evergreen pillars only get a turn when nothing fresh fits any pillar.
@@ -102,9 +132,10 @@ async function loadDraft(id: number) {
   return d;
 }
 
-async function draftContext(d: { sources: SourceRef[]; format: string | null; personal: boolean }) {
+async function draftContext(d: { id: number; sources: SourceRef[]; format: string | null; personal: boolean }) {
   const s = await getSettings();
-  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format: (d.format ?? "take") as Format, personal: d.personal };
+  const format = (d.format ?? "take") as Format;
+  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, hinglish: usesHinglish(d.id, format, s.hinglishShare) };
 }
 
 /** Stage 1: research + 3 unreviewed variants. Returns the draft id and how many variants to review. */
@@ -126,11 +157,11 @@ export async function startDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
     // The intro is about the author, from their own notes: nothing to search for.
     const research = kind !== "intro" && plan.format !== "random" && (plan.research ?? (plan.trendId !== null || !!plan.url));
     // A trend is about today: search the last 2 days so the story behind it comes first.
-    const pack = research ? await buildSourcePack({ title: plan.topic, url: plan.url }, { days: plan.format === "trending" ? 2 : 7 }) : [];
+    const pack = research ? await buildSourcePack({ title: plan.topic, url: plan.url }, { days: plan.format === "trending" || plan.format === "meme" ? 2 : 7 }) : [];
     // Bodies are kept (already trimmed by buildSourcePack) so later stages can fact-check without re-fetching.
     const sources: SourceRef[] = pack.map(({ title, url, excerpt, body }) => ({ title, url, excerpt, body }));
     const recentTexts = (await db().select({ text: schema.posts.text }).from(schema.posts).orderBy(desc(schema.posts.id)).limit(10)).map((r) => r.text);
-    const variants = await writeVariants({ voice, pillar: plan.pillar, format: plan.format, topic: plan.topic, sourcesText: sourcesToText(sources), avoid: recentTexts, personal });
+    const variants = await writeVariants({ voice, pillar: plan.pillar, format: plan.format, topic: plan.topic, sourcesText: sourcesToText(sources), avoid: recentTexts, personal, hinglish: usesHinglish(draft.id, plan.format, (await getSettings()).hinglishShare) });
     await db().update(schema.drafts).set({ variants, sources, updatedAt: new Date() }).where(eq(schema.drafts.id, draft.id));
     return { draftId: draft.id, count: variants.length };
   } catch (e) {

@@ -29,7 +29,20 @@ export const isLight = (f: string | null | undefined) => f === "meme" || f === "
 
 /** Share of daily posts for each extra format; the rest are core research posts. */
 export type Mix = Record<ExtraFormat, number>;
-export const DEFAULT_MIX: Mix = { thread: 0.15, trending: 0.2, meme: 0.12, random: 0.08 };
+export const DEFAULT_MIX: Mix = { thread: 0.1, trending: 0.2, meme: 0.18, random: 0.15 };
+
+/** Formats casual enough to be written in Hinglish. Tips, lists, threads and news stay in English so they travel globally. */
+const HINGLISH_FORMATS = new Set(["meme", "random", "trending", "take", "question"]);
+
+/**
+ * Whether a draft is written in Hinglish. Derived from the draft id (not Math.random) so the
+ * rewrite after a failed gate uses the same language as the first attempt.
+ */
+export function usesHinglish(draftId: number, format: string | null | undefined, share: number): boolean {
+  if (!format || !HINGLISH_FORMATS.has(format) || share <= 0) return false;
+  const h = ((Math.imul(draftId, 2654435761) >>> 0) % 1000) / 1000;
+  return h < share;
+}
 
 /** Picks today's format family: an extra format by its share, otherwise null (= core, chosen by the bandit). */
 export function pickExtraFormat(mix: Partial<Mix>, r = Math.random()): ExtraFormat | null {

@@ -41,7 +41,7 @@ export async function githubTrending(): Promise<RawTrend[]> {
 }
 
 export async function reddit(): Promise<RawTrend[]> {
-  const subs = ["programming", "webdev", "LocalLLaMA", "javascript", "ExperiencedDevs"];
+  const subs = ["programming", "webdev", "LocalLLaMA", "javascript", "ExperiencedDevs", "developersIndia"];
   const out: RawTrend[] = [];
   for (const s of subs) {
     try {
@@ -125,9 +125,21 @@ export async function xTrends(): Promise<RawTrend[]> {
   return out;
 }
 
-/** Google's daily search trends (US), each with the news story behind it. */
+/** Google's daily search trends (India and US), each with the news story behind it. */
 export async function googleTrends(): Promise<RawTrend[]> {
-  const res = await fetch("https://trends.google.com/trending/rss?geo=US", { headers: { "user-agent": BROWSER_UA } });
+  const out: RawTrend[] = [];
+  for (const geo of ["IN", "US"]) {
+    try {
+      out.push(...(await googleTrendsFor(geo)));
+    } catch {
+      // one country failing shouldn't drop the other
+    }
+  }
+  return out;
+}
+
+async function googleTrendsFor(geo: string): Promise<RawTrend[]> {
+  const res = await fetch(`https://trends.google.com/trending/rss?geo=${geo}`, { headers: { "user-agent": BROWSER_UA } });
   if (!res.ok) return [];
   const xml = await res.text();
   return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m, rank) => {
@@ -138,16 +150,49 @@ export async function googleTrends(): Promise<RawTrend[]> {
       source: "google",
       title: tag("title"),
       url: tag("ht:news_item_url") || `https://www.google.com/search?q=${encodeURIComponent(tag("title"))}`,
-      summary: newsTitle ? `Trending on Google: ${newsTitle}` : "Trending on Google",
+      summary: `Trending on Google (${geo === "IN" ? "India" : geo})${newsTitle ? `: ${newsTitle}` : ""}`,
       points: traffic / (rank + 1),
       ageHours: hoursSince(tag("pubDate") || Date.now()),
     };
   });
 }
 
+/**
+ * What the internet is memeing right now, from Google News India: headlines like "Memes flood X as
+ * WhatsApp goes down" or "Netizens react to the King trailer" name the moment AND say it's being
+ * memed. X search can't do this for free: viral meme posts are mostly images with no text.
+ */
+export async function memeNews(): Promise<RawTrend[]> {
+  const out: RawTrend[] = [];
+  const seen = new Set<string>();
+  for (const q of ["memes when:2d", "memes flood when:2d", "netizens react when:2d", "internet reacts when:2d"]) {
+    const res = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`, { headers: { "user-agent": BROWSER_UA } });
+    if (!res.ok) continue;
+    const xml = await res.text();
+    [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 15).forEach((m, rank) => {
+      const tag = (name: string) => decodeXml(m[1].match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`))?.[1] ?? "");
+      const publisher = tag("source");
+      const title = tag("title").replace(new RegExp(`\\s+-\\s+${publisher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), "").trim();
+      const key = title.toLowerCase().slice(0, 60);
+      // Hashtag spam and listicles ("20 memes about cute animals") aren't a moment.
+      if (!title || seen.has(key) || (title.match(/#/g) ?? []).length > 2 || /^\d+\s+(\S+\s+){0,3}(memes|jokes)\b/i.test(title)) return;
+      seen.add(key);
+      out.push({
+        source: "memes",
+        title,
+        url: tag("link"),
+        summary: `Being memed right now (news: ${publisher || "Google News"})`,
+        points: 15 - rank,
+        ageHours: hoursSince(tag("pubDate") || Date.now()),
+      });
+    });
+  }
+  return out;
+}
+
 const BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 /** Sources that say what the wider internet (not just dev sites) is talking about right now. */
-export const HOT_SOURCES = new Set(["x", "google"]);
+export const HOT_SOURCES = new Set(["x", "google", "memes"]);
 
-export const ALL_SOURCES = { hackerNews, githubTrending, reddit, devto, lobsters, xTrends, googleTrends };
+export const ALL_SOURCES = { hackerNews, githubTrending, reddit, devto, lobsters, xTrends, googleTrends, memeNews };

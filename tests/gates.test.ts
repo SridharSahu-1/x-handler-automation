@@ -60,12 +60,22 @@ describe("images and links on every post", () => {
     expect(a).toMatchObject({ kind: "headline", kicker: "AI tooling", title: "5 small models beat Fable 5 on LiveCodeBench Hard.", points: ["27B each", "runs locally", "ensembles are back"], source: "example.com" });
   });
 
-  it("rejects casual slang and fixes missing spaces after commas", async () => {
+  it("allows a little slang, rejects a pile of it, and fixes missing spaces after commas", async () => {
     const { toVariant } = await import("@/lib/content/draft");
     expect(toVariant({ text: "springboot,express and 1,000 users", selfReply: null, asset: null }).text).toBe("springboot, express and 1,000 users");
+    const { cheapProblems } = await import("@/lib/content/gates");
+    const ctx = { bannedPhrases: [] };
+    // One casual word is human; a pile of slang is not.
+    expect(cheapProblems({ text: "ngl this release is actually sick" }, ctx).join()).not.toContain("slang");
+    expect(cheapProblems({ text: "ngl this is crazy af lol fr" }, ctx).join()).toContain("slang");
+  });
+
+  it("rejects know-it-all posts through the critic's smug score", async () => {
+    const llm = await import("@/lib/llm");
+    vi.mocked(llm.llmObject).mockImplementationOnce(async () => ({ human: 8, specificity: 8, value: 7, reportRisk: 1, originality: 8, personal: 0, humor: 5, professional: 8, smug: 8, notes: "lecturing" }) as never);
     const { runGates } = await import("@/lib/content/gates");
-    const r = await runGates({ text: "this is crazy af" }, { sourcesText: "", voice: "", bannedPhrases: [] });
-    expect(r.problems.join()).toContain("slang");
+    const r = await runGates({ text: "most devs still don't get caching.\n\nit's not hard." }, { sourcesText: "", voice: "", bannedPhrases: [] });
+    expect(r.problems.join()).toContain("know-it-all");
   });
 });
 

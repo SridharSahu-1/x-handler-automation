@@ -39,8 +39,10 @@ export type GateScores = {
   personal?: number;
   /** 0-10: how funny it is to developers (memes and random posts). */
   humor?: number;
-  /** 0-10: how sharp and credible it makes the author look. */
+  /** 0-10: how credible it makes the author look (casual tone doesn't lower it). */
   professional?: number;
+  /** 0-10: how much it reads like a know-it-all lecturing or correcting people. */
+  smug?: number;
   notes?: string;
 };
 

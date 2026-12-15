@@ -6,9 +6,9 @@ import { EXTRA_FORMATS } from "@/lib/formats";
 
 const MIX_HINTS: Record<(typeof EXTRA_FORMATS)[number], string> = {
   thread: "Researched deep-dives, 4-7 posts. Threads earn bookmarks and follows.",
-  trending: "A take on what's trending on X or in tech news today.",
-  meme: "Dry, clever engineering wit with a card. Professional, never silly.",
-  random: "A short, quotable engineering insight. Plain text, no research.",
+  trending: "A take or joke on what's trending on X, in India or in tech news today.",
+  meme: "General Indian memes with a card (family, cricket, Bollywood, daily life), not dev jokes. Often Hinglish.",
+  random: "A short, casual human post: half everyday life, half work. Plain text.",
 };
 import { saveSettings } from "../actions";
 
@@ -75,7 +75,8 @@ async function Body() {
           <Field label="Also post to Threads" hint="Copies every post (and thread) to your Threads account through Buffer. Needs Threads connected in Buffer.">
             <span className="flex items-center gap-2 text-sm"><input name="crossPostThreads" type="checkbox" defaultChecked={s.crossPostThreads} /> Cross-post to Threads</span>
           </Field>
-          <Field label="Personal posts (%)" hint="How often a post may use your own work experience. The rest are professional takes on trending topics. Your private life is never used."><input name="personalShare" type="number" min={0} max={100} defaultValue={Math.round(s.personalShare * 100)} className={inputCls} /></Field>
+          <Field label="Personal posts (%)" hint="How often a post may use your own work experience. Your private life is never used."><input name="personalShare" type="number" min={0} max={100} defaultValue={Math.round(s.personalShare * 100)} className={inputCls} /></Field>
+          <Field label="Hinglish posts (%)" hint="Share of casual posts (memes, random thoughts, trending takes, opinions, questions) written in Hinglish. Tips, lists, threads and news stay in English. Replies follow the language of the post they answer."><input name="hinglishShare" type="number" min={0} max={100} defaultValue={Math.round(s.hinglishShare * 100)} className={inputCls} /></Field>
           <Field label="Auto-post bar (critic 'human' score 0-10)" hint="If you don't respond by the slot, it posts only if the draft scores at least this and passed every gate."><input name="autoPostThreshold" type="number" min={0} max={10} defaultValue={s.autoPostThreshold} className={inputCls} /></Field>
         </div>
       </Card>

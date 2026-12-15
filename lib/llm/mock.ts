@@ -11,7 +11,7 @@ export function mockObject(system: string | undefined, prompt: string): unknown 
     return { items };
   }
   if (sys.includes("strict fact checker")) return { unsupported: [] };
-  if (sys.includes("senior engineer")) return { human: 8, specificity: 8, value: 7, reportRisk: 1, originality: 8, personal: 0, humor: 7, professional: 8, notes: "fine" };
+  if (sys.includes("senior engineer")) return { human: 8, specificity: 8, value: 7, reportRisk: 1, originality: 8, personal: 0, humor: 7, professional: 8, smug: 1, notes: "fine" };
   const format = prompt.match(/^FORMAT: (\S+)/m)?.[1];
   if (prompt.includes("Return the rewritten variant")) return { variant: variant(0, format) };
   if (prompt.includes("genuinely different variants")) return { variants: (format === "thread" ? [0, 1] : [0, 1, 2]).map((i) => variant(i, format)) };
@@ -22,7 +22,7 @@ export function mockObject(system: string | undefined, prompt: string): unknown 
       location: "India",
     };
   if (prompt.includes("Draft one reply per post")) return { replies: [] };
-  if (prompt.includes("Draft 3 different replies")) return { replies: ["hit this exact thing last month, the fix was pinning the lockfile in CI", "counterpoint: works fine until you have 40 packages"] };
+  if (prompt.includes("Draft 3 replies")) return { replies: [{ mode: "relate", reply: "the classic lockfile drift, pinning it in CI saves so much pain" }, { mode: "funny", reply: "works on my machine, ship the machine 😭" }, { mode: "pushback", reply: "counterpoint: works fine until you have 40 packages" }] };
   return {};
 }
 

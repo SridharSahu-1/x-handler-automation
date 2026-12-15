@@ -58,7 +58,7 @@ export function draftCaption(d: typeof drafts.$inferSelect, extra?: string) {
     "",
     ...thread.map((t, i) => `<b>${i + 2}/${thread.length + 1}</b> ${esc(t)}\n`),
     v?.selfReply ? `↳ <i>self-reply:</i> ${esc(v.selfReply)}\n` : "",
-    `<code>${[text, ...thread].map((t) => tweetLength(t)).join(" · ")}/280</code>${s ? ` · human ${s.human}${s.originality != null ? ` · original ${s.originality}` : ""}${s.professional != null ? ` · pro ${s.professional}` : ""}${s.humor ? ` · funny ${s.humor}` : ""} · value ${s.value} · specific ${s.specificity} · risk ${s.reportRisk}` : ""}${d.editedText ? " · ✏️ edited" : ""}`,
+    `<code>${[text, ...thread].map((t) => tweetLength(t)).join(" · ")}/280</code>${s ? ` · human ${s.human}${s.originality != null ? ` · original ${s.originality}` : ""}${s.professional != null ? ` · credible ${s.professional}` : ""}${s.smug != null ? ` · smug ${s.smug}` : ""}${s.humor ? ` · funny ${s.humor}` : ""} · value ${s.value} · specific ${s.specificity} · risk ${s.reportRisk}` : ""}${d.editedText ? " · ✏️ edited" : ""}`,
     v?.problems?.length ? `⚠️ ${esc(v.problems.join("; "))}` : "",
     d.sources.length ? `\nSources: ${d.sources.slice(0, 3).map((x, i) => `<a href="${esc(x.url)}">[${i + 1}]</a>`).join(" ")}` : "",
     d.scheduledFor ? `🕒 Slot: ${d.scheduledFor.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })} IST` : "",

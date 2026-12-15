@@ -102,6 +102,7 @@ export async function saveSettings(formData: FormData) {
     crossPostThreads: formData.get("crossPostThreads") === "on",
     linkPlacement: formData.get("linkPlacement") === "reply" ? "reply" : formData.get("linkPlacement") === "post" ? "post" : "none",
     personalShare: Math.min(100, Math.max(0, num("personalShare", s.personalShare * 100))) / 100,
+    hinglishShare: Math.min(100, Math.max(0, num("hinglishShare", s.hinglishShare * 100))) / 100,
     mix: normalizeMix(Object.fromEntries(EXTRA_FORMATS.map((f) => [f, Math.min(100, Math.max(0, num(`mix_${f}`, (s.mix[f] ?? 0) * 100))) / 100])) as Settings["mix"]),
     bannedPhrases: lines("bannedPhrases"),
     llmOrder: String(formData.get("llmOrder") || s.llmOrder.join(",")).split(",").map((x) => x.trim()) as Settings["llmOrder"],
