@@ -14,6 +14,7 @@ export const EXTRA_FORMATS = [
   "trending", // a take on what's trending on X / in tech news right now
   "meme", // relatable dev humour, with a meme-style card
   "random", // a short standalone thought, no research, no image
+  "build", // build in public: what you built/learned, from your own /build notes
 ] as const;
 
 export const FORMATS = [...CORE_FORMATS, ...EXTRA_FORMATS] as const;
@@ -29,7 +30,7 @@ export const isLight = (f: string | null | undefined) => f === "meme" || f === "
 
 /** Share of daily posts for each extra format; the rest are core research posts. */
 export type Mix = Record<ExtraFormat, number>;
-export const DEFAULT_MIX: Mix = { thread: 0.1, trending: 0.2, meme: 0.18, random: 0.15 };
+export const DEFAULT_MIX: Mix = { thread: 0.1, trending: 0.18, meme: 0.18, random: 0.14, build: 0.08 };
 
 /** Formats casual enough to be written in Hinglish. Tips, lists, threads and news stay in English so they travel globally. */
 const HINGLISH_FORMATS = new Set(["meme", "random", "trending", "take", "question"]);

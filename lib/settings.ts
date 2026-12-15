@@ -56,7 +56,7 @@ export const DEFAULT_SETTINGS: Settings = {
   llmOrder: ["gemini", "groq", "openrouter"],
   searchOrder: ["tavily", "exa", "serper"],
   dailyXReadBudget: 30,
-  replySuggestionsPerDay: 4,
+  replySuggestionsPerDay: 20,
   personalShare: 0.15,
   hinglishShare: 0.4,
   linkPlacement: "none",
@@ -65,9 +65,9 @@ export const DEFAULT_SETTINGS: Settings = {
   mix: DEFAULT_MIX,
   crossPostThreads: true,
   radarQueries: [
-    "AI coding agents", "TypeScript OR React OR Next.js", "software engineering", "developer tools open source",
-    "developersIndia OR \"indian developers\"", "Bengaluru OR Bangalore developer", "placement OR internship OR LPA software",
-    "notice period OR appraisal OR hike developer", "Indian startup tech",
+    "AI coding agents", "TypeScript OR React OR Next.js", "\"software engineer\" India", "\"build in public\" India",
+    "developersIndia OR \"indian developers\"", "\"frontend developer\" OR \"backend developer\" India", "leetcode OR DSA OR placement",
+    "\"notice period\" OR appraisal \"software engineer\"", "indie hacker OR SaaS founder India",
   ],
   xHandle: "",
 };

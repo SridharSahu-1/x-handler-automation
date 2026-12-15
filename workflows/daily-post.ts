@@ -20,6 +20,7 @@ import {
   resolveTweetStep,
   askRatingStep,
   commentsStep,
+  liveWindowStep,
 } from "./steps";
 
 type Timeout = { action: "timeout" };
@@ -114,7 +115,12 @@ export async function dailyPost(
   // Learning loop. Each provider exposes different data, at different speeds.
   const mode = await publisherModeStep();
   if (mode === "xapi") {
-    await sleep("1h");
+    await liveWindowStep(postId);
+    await sleep("15m");
+    await commentsStep(postId);
+    await sleep("15m");
+    await commentsStep(postId);
+    await sleep("30m");
     await metricsStep(postId, "1h");
     await commentsStep(postId);
     await sleep("5h");
@@ -125,9 +131,18 @@ export async function dailyPost(
     await banditStep(postId);
   } else if (mode === "buffer") {
     // Live likes/replies come from X's public embed data; Buffer adds impressions about once a day.
-    await sleep("10m");
+    await sleep("5m");
     await resolveTweetStep(postId);
-    await sleep("50m");
+    // The first ~2 hours decide a new account's reach: ping you to be around, and check for
+    // comments often so you can answer them while the post is still being tested.
+    await liveWindowStep(postId);
+    await sleep("12m");
+    await commentsStep(postId);
+    await sleep("12m");
+    await commentsStep(postId);
+    await sleep("15m");
+    await commentsStep(postId);
+    await sleep("16m");
     await metricsStep(postId, "1h");
     await commentsStep(postId);
     await sleep("5h");

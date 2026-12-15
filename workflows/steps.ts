@@ -183,6 +183,26 @@ export async function askRatingStep(postId: number) {
   await notify(`📊 How did post #${postId} do after a day?${p.tweetId ? `\n${postUrl(p.tweetId)}` : ""}\n💀 flopped · 😐 meh · 👍 decent · 🔥 popped off`, kb);
 }
 
+/** Right after a post goes live: what to do in the window that decides its reach. */
+export async function liveWindowStep(postId: number) {
+  "use step";
+  const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
+  if (!p || p.deleted || isDryRun()) return;
+  const kb = new InlineKeyboard();
+  const url = postUrl(p.tweetId);
+  if (url) kb.url("👀 Open your post", url);
+  await notify(
+    [
+      `🟢 <b>Post #${postId} is live: stay around for ~45 min</b>`,
+      "X tests new posts from small accounts on strangers for the first 2 hours. What you do now matters most:",
+      "1. Reply to every comment within minutes (I'll check for new ones every ~12 min).",
+      "2. Do 3-5 replies on other fresh posts now: people who see your replies click through to your profile and find this post.",
+      "3. Don't post anything else for 3-4 hours: your 2nd post in a feed counts half.",
+    ].join("\n"),
+    kb,
+  );
+}
+
 /** New comments on this post, with drafted replies (free, via Monid). */
 export async function commentsStep(postId: number) {
   "use step";
@@ -215,9 +235,12 @@ export async function weeklyDigestStep() {
   const { myHandle } = await import("@/lib/actions/comments");
   const handle = hasMonid() ? await myHandle().catch(() => "") : "";
   const profile = handle ? await xProfile(handle).catch(() => null) : null;
+  const { weeklyGrowthLines } = await import("@/lib/growth/coach");
+  const growth = await weeklyGrowthLines().catch(() => [] as string[]);
   await notify(
     [
-      `🗓 <b>Weekly digest</b>: ${recent.length} posts, ${totalImpr} impressions${profile ? `, ${profile.followers} followers` : ""}`,
+      `🗓 <b>Weekly digest</b>: ${recent.length} posts, ${totalImpr} impressions${profile && !growth.length ? `, ${profile.followers} followers` : ""}`,
+      ...growth,
       rows[0] ? `🏆 Best: "${esc(rows[0].p.text.slice(0, 120))}" (${rows[0].m?.impressions ?? 0} impr)` : "",
       rows.length > 1 ? `📉 Weakest: "${esc(rows.at(-1)!.p.text.slice(0, 80))}"` : "",
       arms.length ? `What's working: ${esc(arms.map((a) => `${a.k} (${Math.round(a.mean * 100)}%)`).join(", "))}` : "Not enough data yet; still exploring formats.",

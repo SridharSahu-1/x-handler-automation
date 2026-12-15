@@ -15,6 +15,12 @@ export async function GET(req: Request) {
     drop_pending_updates: true,
   });
   await api.setMyCommands([
+    { command: "today", description: "Today's growth plan" },
+    { command: "recap", description: "How today went" },
+    { command: "build", description: "Build-in-public post from what you did" },
+    { command: "regulars", description: "People you reply to daily" },
+    { command: "follow", description: "Accounts worth following" },
+    { command: "meme", description: "An Indian meme" },
     { command: "login", description: "Get a dashboard sign-in link" },
     { command: "new", description: "Draft a post now" },
     { command: "status", description: "Today's status" },

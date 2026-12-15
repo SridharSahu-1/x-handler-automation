@@ -1,4 +1,4 @@
-import { and, desc, eq, lt } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, type Format } from "../settings";
 import { isLight, isCoreFormat, pickExtraFormat, usesHinglish, type ExtraFormat } from "../formats";
@@ -59,6 +59,24 @@ export const DESI_THEMES = [
 
 const pick = <T,>(xs: readonly T[]) => xs[Math.floor(Math.random() * xs.length)];
 
+/** Saves a /build note. `used` when it's being drafted right away. */
+export async function saveBuildNote(text: string, used: boolean) {
+  await db().insert(schema.voiceSamples).values({ kind: "build", text, prompt: used ? "used" : null });
+}
+
+/** The newest /build note from the last 5 days that hasn't become a post yet (marked used). */
+async function unusedBuildNote(): Promise<string | null> {
+  const [n] = await db()
+    .select()
+    .from(schema.voiceSamples)
+    .where(and(eq(schema.voiceSamples.kind, "build"), isNull(schema.voiceSamples.prompt), gte(schema.voiceSamples.createdAt, new Date(Date.now() - 5 * 864e5))))
+    .orderBy(desc(schema.voiceSamples.id))
+    .limit(1);
+  if (!n) return null;
+  await db().update(schema.voiceSamples).set({ prompt: "used" }).where(eq(schema.voiceSamples.id, n.id));
+  return n.text;
+}
+
 /**
  * Picks what to write about. With no format given, the mix in settings decides between a thread,
  * a trending take, a meme, a random thought, or (most days) a research post where the bandit picks
@@ -67,13 +85,18 @@ const pick = <T,>(xs: readonly T[]) => xs[Math.floor(Math.random() * xs.length)]
 export async function planTopic(opts: { forceTopic?: string; format?: Format } = {}): Promise<TopicPlan> {
   const s = await getSettings();
   const extra: ExtraFormat | null = opts.format
-    ? (["thread", "trending", "meme", "random"].includes(opts.format) ? (opts.format as ExtraFormat) : null)
+    ? (["thread", "trending", "meme", "random", "build"].includes(opts.format) ? (opts.format as ExtraFormat) : null)
     : opts.forceTopic ? null : pickExtraFormat(s.mix);
   if (opts.forceTopic) {
     const { pillar, format } = chooseArm(s.bandit, s.pillars);
     const f = opts.format ?? format;
     const url = opts.forceTopic.match(/https?:\/\/[^\s)]+/)?.[0] ?? null;
-    return { pillar, format: f, topic: opts.forceTopic, trendId: null, url, research: f !== "random" };
+    return { pillar, format: f, topic: opts.forceTopic, trendId: null, url, research: f !== "random" && f !== "build" };
+  }
+  if (extra === "build") {
+    // Only when you've sent a /build note recently; otherwise today is a normal post.
+    const note = await unusedBuildNote();
+    if (note) return { pillar: pick(s.pillars), format: "build", topic: note, trendId: null, url: null, research: false };
   }
   if (extra === "random") {
     // Like a real person's timeline: half everyday life, half work.
@@ -146,7 +169,7 @@ export async function startDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
     .set({ status: "failed", error: "Interrupted before it finished.", updatedAt: new Date() })
     .where(and(eq(schema.drafts.status, "generating"), lt(schema.drafts.updatedAt, new Date(Date.now() - STALE_MS))));
   // Most posts are professional takes on the topic; only an occasional one may use the author's own work.
-  const personal = !isLight(plan.format) && Math.random() < (await getSettings()).personalShare;
+  const personal = plan.format === "build" || (!isLight(plan.format) && Math.random() < (await getSettings()).personalShare);
   const [draft] = await db()
     .insert(schema.drafts)
     .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal })

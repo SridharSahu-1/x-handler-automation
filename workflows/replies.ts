@@ -16,19 +16,21 @@ async function suggestStep() {
   return generateReplySuggestions();
 }
 
-async function sendSuggestionsStep() {
+async function sendSuggestionsStep(sinceIso: string) {
   "use step";
-  const items = await newReplySuggestions();
-  for (const r of items.slice(0, 5)) {
+  const items = await newReplySuggestions(new Date(sinceIso));
+  if (items.length) await notify(`🎯 <b>${items.length} reply idea${items.length > 1 ? "s" : ""}</b> on fresh posts. Reply in the next hour: early replies get seen most. Tap ✅ Done after posting so I can count your day.`);
+  for (const r of items.reverse()) {
     const kb = new InlineKeyboard()
       .url("✍️ Reply on X", replyIntentUrl(r.tweetId, r.suggestion))
       .url("👀 Open post", `https://x.com/${r.handle}/status/${r.tweetId}`)
       .row()
       .text("✅ Done", `rs:${r.id}:used`)
-      .text("✖ Dismiss", `rs:${r.id}:dismissed`);
+      .text("✖ Skip", `rs:${r.id}:dismissed`)
+      .text("⭐ Regular", `rgl:${r.id}`);
     const likes = (await publicCounts(r.tweetId).catch(() => null))?.likes;
     const heat = likes ? ` · ${likes >= 100 ? "🔥 " : ""}${likes.toLocaleString("en-US")} likes` : "";
-    await notify(`💬 <b>Reply idea</b> for @${esc(r.handle)}${heat}\n<i>${esc(r.tweetText.slice(0, 300))}</i>\n\n→ ${esc(r.suggestion)}\n\nReply early: the first smart replies on a rising post get seen the most.`, kb);
+    await notify(`💬 <b>@${esc(r.handle)}</b>${heat}${r.mode ? ` · <i>${r.mode}</i>` : ""}\n<i>${esc(r.tweetText.slice(0, 280))}</i>\n\n→ ${esc(r.suggestion)}`, kb);
   }
 }
 
@@ -41,7 +43,7 @@ async function nudgeStep(found: number) {
     if (i % 2) kb.row();
   });
   await notify(
-    `💬 <b>Reply time</b> (the fastest way to grow from zero)\n${found === 0 ? "I couldn't find fresh posts worth replying to today. " : ""}Open a couple of these, find a post from the last few hours where you have something real to add, and paste its link here. I'll draft replies.`,
+    `💬 <b>Reply time</b> (the fastest way to grow from zero)\n${found === 0 ? "I couldn't find fresh posts worth replying to right now. " : ""}Open a couple of these, find a post from the last few hours where you have something real to add, and paste its link here. I'll draft replies.`,
     kb,
   );
 }
@@ -52,11 +54,17 @@ async function commentsStep() {
   return checkComments();
 }
 
+async function nowStep() {
+  "use step";
+  return new Date().toISOString();
+}
+
 export async function replySuggestions() {
   "use workflow";
   await commentsStep();
+  const since = await nowStep();
   const n = await suggestStep();
-  if (n > 0) await sendSuggestionsStep();
+  if (n > 0) await sendSuggestionsStep(since);
   else if (n !== OFF) await nudgeStep(n);
   return { suggestions: Math.max(0, n) };
 }

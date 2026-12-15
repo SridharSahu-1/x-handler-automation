@@ -1,3 +1,4 @@
+import { takeBudget } from "../usage";
 import { optionalEnv } from "../env";
 import { log } from "../log";
 
@@ -8,6 +9,8 @@ import { log } from "../log";
  * cope with null (limit hit, nothing found, or no key).
  */
 const API = "https://api.monid.ai/v1";
+/** Monid's free X tools allow 50 calls/hour and 200/day; stay a little under both. */
+const MONID_LIMITS = { hour: 45, day: 185 };
 const TERMINAL = new Set(["COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"]);
 
 export const hasMonid = () => !!optionalEnv("MONID_API_KEY");
@@ -18,6 +21,10 @@ type Run = { runId?: string; status?: string; output?: unknown; providerResponse
 export async function monidFree<T>(endpoint: string, input: Record<string, unknown>, opts: { waitMs?: number } = {}): Promise<T | null> {
   const key = optionalEnv("MONID_API_KEY");
   if (!key) return null;
+  if (!(await takeBudget("monid", MONID_LIMITS))) {
+    await log("monid", `skipped ${endpoint}: free-tier budget for this hour/day is used up`, { level: "warn" });
+    return null;
+  }
   const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
   const res = await fetch(`${API}/run`, { method: "POST", headers, body: JSON.stringify({ provider: "sft", endpoint, input }) });
   // The tool's own "not found" comes back as a 404: that's an empty result, not an error.

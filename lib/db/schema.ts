@@ -1,5 +1,6 @@
 import {
   pgTable,
+  primaryKey,
   serial,
   text,
   integer,
@@ -163,6 +164,8 @@ export const replySuggestions = pgTable("reply_suggestions", {
   tweetId: text("tweet_id").notNull(),
   tweetText: text("tweet_text").notNull(),
   suggestion: text("suggestion").notNull(),
+  /** appreciate | relate | funny | add | ask | pushback (null for older rows and comment replies) */
+  mode: text("mode"),
   status: text("status").notNull().default("new"), // new | used | dismissed
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -183,3 +186,39 @@ export const botState = pgTable("bot_state", {
   mode: text("mode").notNull().default("idle"),
   data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
 });
+
+/**
+ * Accounts the radar has seen, with their size (cached: the free profile lookup is rate limited).
+ * Regulars are people you reply to almost daily; follow suggestions come from here too.
+ */
+export const accounts = pgTable("accounts", {
+  handle: text("handle").primaryKey(), // lowercase
+  displayHandle: text("display_handle").notNull(),
+  followers: integer("followers"),
+  bio: text("bio"),
+  checkedAt: timestamp("checked_at"),
+  regular: boolean("regular").default(false).notNull(),
+  seenCount: integer("seen_count").default(0).notNull(),
+  lastSeenAt: timestamp("last_seen_at").defaultNow().notNull(),
+  suggestedFollowAt: timestamp("suggested_follow_at"),
+});
+
+/** Your own follower count once a day, for deltas in the coach messages. */
+export const growthSnapshots = pgTable("growth_snapshots", {
+  day: text("day").primaryKey(), // YYYY-MM-DD in your timezone
+  followers: integer("followers").notNull(),
+  following: integer("following").notNull(),
+  posts: integer("posts").notNull(),
+  takenAt: timestamp("taken_at").defaultNow().notNull(),
+});
+
+/** Calls to rate-limited free APIs per hour, so the app stays under their caps. */
+export const apiUsage = pgTable(
+  "api_usage",
+  {
+    api: text("api").notNull(),
+    hour: text("hour").notNull(), // YYYY-MM-DDTHH (UTC)
+    count: integer("count").default(0).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.api, t.hour] })],
+);

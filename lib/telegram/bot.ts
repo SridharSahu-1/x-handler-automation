@@ -1,7 +1,7 @@
 import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
 import { experimental_transcribe as transcribe } from "ai";
 import { createGroq } from "@ai-sdk/groq";
-import { desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte } from "drizzle-orm";
 import { start } from "workflow/api";
 import { createTelegramLoginToken } from "../auth";
 import { canReviewDraft } from "../draft-status";
@@ -23,6 +23,9 @@ import { slotDate, fmtLocal } from "../time";
 import { dailyPost } from "@/workflows/daily-post";
 import type { Format } from "../formats";
 import { replySuggestions } from "@/workflows/replies";
+import { regulars, setRegular, followSuggestions } from "../growth/accounts";
+import { saveBuildNote } from "../content/pipeline";
+import { GOALS } from "../growth/coach";
 
 const REGEN_REASONS: Record<string, string> = {
   formal: "Too formal / stiff. Write more casually, like texting a dev friend.",
@@ -31,12 +34,21 @@ const REGEN_REASONS: Record<string, string> = {
   ai: "Sounds AI-written. More specific, less polished, fewer tidy parallel structures.",
 };
 
-const HELP = `<b>Commands</b>
+const HELP = `<b>Growing (your daily coach)</b>
+/today - today's plan: replies, follows, regulars, profile fixes
+/recap - how today went, with suggestions
+/build &lt;what you did&gt; - turn today's work into a build-in-public post
+/regular @handle - add someone you'll reply to most days (/regular -@handle removes)
+/regulars - your regulars, with links
+/follow - a few accounts worth following
+I message you at 9:00 with the plan and at 21:00 with the recap.
+
+<b>Commands</b>
 /login - get a dashboard sign-in link (valid for 5 minutes)
 /new [topic] - draft a post now (optionally about a topic)
 /thread [topic] - draft a thread (deep-dive, 4-7 posts)
 /trend - a take on what's trending on X right now
-/meme [topic] - a dev meme with a meme card
+/meme [topic] - an Indian meme with a meme card
 /random - a short random thought, no research
 /status - what's happening today
 /pause · /resume - kill switch for all posting
@@ -272,6 +284,55 @@ export function getBot() {
     return ctx.reply("Drafting your intro post…");
   });
 
+  bot.command("today", async (ctx) => {
+    await ctx.reply("Putting today's plan together…");
+    const { morningBriefing } = await import("../growth/coach");
+    await morningBriefing();
+  });
+  bot.command("recap", async (ctx) => {
+    await ctx.reply("Checking how today went…");
+    const { eveningRecap } = await import("../growth/coach");
+    await eveningRecap();
+  });
+  bot.command("build", async (ctx) => {
+    const note = ctx.match?.trim();
+    if (!note) return ctx.reply("Tell me what you built, shipped, broke or learned, in a line or two:\n/build got the reply radar to rank 1k-50k accounts first; free API caps at 50 calls/hour so I added a budget guard");
+    await saveBuildNote(note, true);
+    const run = await start(dailyPost, [{ manual: true, forceTopic: note, format: "build" }]);
+    return ctx.reply(`Drafting a build-in-public post from that. Takes 1-2 min. Run ${run.runId.slice(-8)}`);
+  });
+  bot.command("regular", async (ctx) => {
+    const arg = (ctx.match ?? "").trim();
+    if (!arg) return ctx.reply("Usage: /regular @handle (or /regular -@handle to remove)");
+    const remove = arg.startsWith("-");
+    try {
+      const h = await setRegular(arg.replace(/^-/, ""), !remove);
+      return ctx.reply(remove ? `Removed @${h} from your regulars.` : `⭐ @${h} is a regular. Their posts rank first in your reply ideas, and they show up in your morning plan.`);
+    } catch (e) {
+      return ctx.reply(e instanceof Error ? e.message : String(e));
+    }
+  });
+  bot.command("regulars", async (ctx) => {
+    const regs = await regulars();
+    if (!regs.length) return ctx.reply("No regulars yet. Tap ⭐ on a reply idea, or /regular @handle. Aim for 15-20 Indian devs around your size whose posts you'd reply to most days.");
+    const kb = new InlineKeyboard();
+    regs.forEach((r, i) => {
+      kb.url(`@${r.displayHandle}`, `https://x.com/${r.displayHandle}`);
+      if (i % 3 === 2) kb.row();
+    });
+    return ctx.reply(`⭐ ${regs.length} regulars. Open each, reply to anything from today.`, { reply_markup: kb });
+  });
+  bot.command("follow", async (ctx) => {
+    const list = await followSuggestions(8, (await getSettings()).xHandle);
+    if (!list.length) return ctx.reply("No new suggestions yet: they come from accounts the reply radar keeps running into. Meanwhile, follow Indian devs (1k-50k followers) whose posts you replied to today.");
+    const kb = new InlineKeyboard();
+    list.forEach((a, i) => {
+      kb.url(`➕ @${a.displayHandle}${a.followers ? ` · ${a.followers >= 1000 ? `${Math.round(a.followers / 100) / 10}k` : a.followers}` : ""}`, `https://x.com/${a.displayHandle}`);
+      if (i % 2) kb.row();
+    });
+    return ctx.reply("Worth following (they keep showing up in your niche). Follow the ones you'd actually read:", { reply_markup: kb });
+  });
+
   bot.command("pause", async (ctx) => {
     await setSetting("paused", true);
     return ctx.reply("⏸ Paused. Nothing will be posted until /resume.");
@@ -493,9 +554,25 @@ export function getBot() {
           answer = "Saved";
           break;
         }
-        case "rs":
+        case "rs": {
           await db().update(schema.replySuggestions).set({ status: b }).where(eq(schema.replySuggestions.id, id));
-          answer = b === "used" ? "Nice" : "Dismissed";
+          if (b === "used") {
+            const since = slotDate("00:00", (await getSettings()).timezone);
+            const done = await db().select({ id: schema.replySuggestions.id }).from(schema.replySuggestions).where(and(eq(schema.replySuggestions.status, "used"), gte(schema.replySuggestions.createdAt, since)));
+            answer = `Nice! ${done.length}/${GOALS.replies} today`;
+          } else answer = "Skipped";
+          break;
+        }
+        case "rgl": {
+          const [r] = await db().select().from(schema.replySuggestions).where(eq(schema.replySuggestions.id, id));
+          if (r) answer = `⭐ @${await setRegular(r.handle, true)} is a regular`;
+          break;
+        }
+        case "cfg":
+          if (a === "radar20") {
+            await setSetting("replySuggestionsPerDay", 20);
+            answer = "Done: ~5 reply ideas per batch, 4 batches a day";
+          }
           break;
         case "tw": {
           const [t] = await db().select().from(schema.trends).where(eq(schema.trends.id, id));

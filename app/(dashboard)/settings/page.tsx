@@ -9,6 +9,7 @@ const MIX_HINTS: Record<(typeof EXTRA_FORMATS)[number], string> = {
   trending: "A take or joke on what's trending on X, in India or in tech news today.",
   meme: "General Indian memes with a card (family, cricket, Bollywood, daily life), not dev jokes. Often Hinglish.",
   random: "A short, casual human post: half everyday life, half work. Plain text.",
+  build: "Build in public from your /build notes (only when you've sent one recently).",
 };
 import { saveSettings } from "../actions";
 
