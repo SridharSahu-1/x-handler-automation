@@ -1,9 +1,10 @@
-import { desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { InlineKeyboard } from "grammy";
 import { db, schema } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import type { Format } from "@/lib/formats";
 import { RetryableError } from "workflow";
+import { start } from "workflow/api";
 import { planTopic, startDraft, reviewVariant, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
 import { cooldownFor } from "@/lib/llm";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
@@ -12,16 +13,41 @@ import { publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publ
 import { engagementScore, armTrials } from "@/lib/content/bandit";
 import { updateBanditFor } from "@/lib/actions/learning";
 import { announcePosted } from "@/lib/telegram/posts";
-import { slotDate } from "@/lib/time";
+import { planDay, slotsForDay, dayKey, type Role } from "@/lib/growth/times";
+import { fmtLocal } from "@/lib/time";
 import { isDryRun } from "@/lib/env";
 import { log } from "@/lib/log";
+
+/** Time to research, draft and review a post before it goes out. */
+const DRAFT_LEAD_MS = 2 * 36e5;
+
+export async function planDayStep() {
+  "use step";
+  const s = await getSettings();
+  if (s.paused) return [];
+  const slots = await planDay(s);
+  return slots.filter((x) => x.status === "planned").map((x) => ({ id: x.id, draftAt: new Date(x.slotAt.getTime() - DRAFT_LEAD_MS).toISOString() }));
+}
+
+/** Starts a slot's post. Claimed first, so a retry or a second planner can't start it twice. */
+export async function startSlotStep(slotId: number) {
+  "use step";
+  if ((await getSettings()).paused) return null;
+  const [slot] = await db().update(schema.postSlots).set({ status: "started" }).where(and(eq(schema.postSlots.id, slotId), eq(schema.postSlots.status, "planned"))).returning();
+  if (!slot) return null;
+  // Imported here: daily-post imports these steps.
+  const { dailyPost } = await import("./daily-post");
+  const run = await start(dailyPost, [{ slot: slot.slotAt.toISOString(), role: slot.role as Role, slotId: slot.id }]);
+  await db().update(schema.postSlots).set({ runId: run.runId }).where(eq(schema.postSlots.id, slotId));
+  return run.runId;
+}
 
 export async function isPausedStep() {
   "use step";
   return (await getSettings()).paused;
 }
 
-export async function timingStep(manual: boolean, offsetMinutes = 0) {
+export async function timingStep(manual: boolean, slotIso?: string) {
   "use step";
   const s = await getSettings();
   const now = Date.now();
@@ -30,15 +56,15 @@ export async function timingStep(manual: boolean, offsetMinutes = 0) {
     return { slot: new Date(now).toISOString(), deadline: deadline.toISOString(), threshold: s.autoPostThreshold, tz: s.timezone };
   }
   const jitter = Math.round((Math.random() * 2 - 1) * s.jitterMinutes * 6e4);
-  let slot = slotDate(s.slotTime, s.timezone, new Date(now)).getTime() + offsetMinutes * 6e4 + jitter;
-  // Cron fired late (or slot is too close): give yourself at least 20 min to review.
+  let slot = (slotIso ? new Date(slotIso).getTime() : now) + jitter;
+  // Drafting started late (or the slot is too close): give yourself at least 20 min to review.
   if (slot < now + 20 * 6e4) slot = now + 20 * 6e4;
   return { slot: new Date(slot).toISOString(), deadline: new Date(slot).toISOString(), threshold: s.autoPostThreshold, tz: s.timezone };
 }
 
-export async function planStep(forceTopic?: string, format?: Format): Promise<TopicPlan> {
+export async function planStep(forceTopic?: string, format?: Format, role?: Role): Promise<TopicPlan> {
   "use step";
-  return planTopic({ forceTopic, format });
+  return planTopic({ forceTopic, format, role });
 }
 
 /** Free-tier limits clear within minutes: wait them out instead of burning retries back to back. */
@@ -69,6 +95,8 @@ export async function finishDraftStep(draftId: number) {
   "use step";
   return finishDraft(draftId);
 }
+// Rendering a reel can be cut short by a busy instance; one more try is worth it.
+finishDraftStep.maxRetries = 2;
 
 export async function failDraftStep(draftId: number, message: string) {
   "use step";
@@ -76,12 +104,13 @@ export async function failDraftStep(draftId: number, message: string) {
   await notify(`❌ Draft #${draftId} failed: ${message.slice(0, 300)}\nTry /new again in a few minutes.`);
 }
 
-export async function presentStep(draftId: number, runId: string, token: string, slotIso: string | null) {
+export async function presentStep(draftId: number, runId: string, token: string, slotIso: string | null, slotId?: number) {
   "use step";
   await db()
     .update(schema.drafts)
     .set({ runId, hookToken: token, scheduledFor: slotIso ? new Date(slotIso) : null, updatedAt: new Date() })
     .where(eq(schema.drafts.id, draftId));
+  if (slotId) await db().update(schema.postSlots).set({ draftId }).where(eq(schema.postSlots.id, slotId));
   const d = (await getDraft(draftId))!;
   const msgId = await sendDraftCard(d);
   if (msgId) await db().update(schema.drafts).set({ telegramMessageId: msgId }).where(eq(schema.drafts.id, draftId));
@@ -98,8 +127,9 @@ export async function autoPostAllowedStep(draftId: number, threshold: number) {
   "use step";
   const d = await getDraft(draftId);
   if (!d || d.status !== "pending") return false;
-  if (d.editedText) return true; // you already touched it
   const v = d.variants[d.chosen];
+  if (v?.asset?.kind === "reel" && !v.videoUrl) return false;
+  if (d.editedText) return true; // you already touched it
   return !!v && !v.problems?.length && (v.scores?.human ?? 0) >= threshold && (v.scores?.reportRisk ?? 10) <= 3;
 }
 
@@ -141,7 +171,7 @@ export async function metricsStep(postId: number, checkpoint: "1h" | "6h" | "24h
   "use step";
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
   if (!p || p.deleted) return null;
-  const m = await fetchMetrics(p, await ownReplyCount(p.draftId));
+  const m = await fetchMetrics(p, await ownReplyCount(p.draftId), checkpoint === "1h" || checkpoint === "6h");
   if (!m) {
     if (p.provider === "manual" && !p.tweetId && checkpoint === "1h" && !isDryRun()) {
       await notify(`🔗 Paste the link to post #${postId} here so I can track its likes and replies.`);
@@ -190,6 +220,8 @@ export async function liveWindowStep(postId: number) {
   if (!p || p.deleted || isDryRun()) return;
   const kb = new InlineKeyboard();
   const url = postUrl(p.tweetId);
+  const { timezone } = await getSettings();
+  const next = (await slotsForDay(dayKey(timezone))).find((x) => x.slotAt.getTime() > Date.now() + 30 * 6e4);
   if (url) kb.url("👀 Open your post", url);
   await notify(
     [
@@ -197,7 +229,7 @@ export async function liveWindowStep(postId: number) {
       "X tests new posts from small accounts on strangers for the first 2 hours. What you do now matters most:",
       "1. Reply to every comment within minutes (I'll check for new ones every ~12 min).",
       "2. Do 3-5 replies on other fresh posts now: people who see your replies click through to your profile and find this post.",
-      "3. Don't post anything else for 3-4 hours: your 2nd post in a feed counts half.",
+      `3. Don't post anything extra${next ? `: your next one is planned for ${fmtLocal(next.slotAt, timezone)}` : " today"}. Posts too close together compete with each other.`,
     ].join("\n"),
     kb,
   );

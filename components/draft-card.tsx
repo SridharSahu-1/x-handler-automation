@@ -54,7 +54,7 @@ export function DraftCard({ d }: { d: Draft }) {
               {x.thread?.map((t, j) => (
                 <p key={j} className="mt-2 whitespace-pre-wrap border-l-2 border-line pl-2"><span className="text-xs text-muted">{j + 2}/{x.thread!.length + 1} </span>{t}</p>
               ))}
-              {x.assetUrl && (
+              {x.assetUrl && !x.videoUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={x.assetUrl} alt="" className="mt-2 rounded-md border border-line" />
               )}
@@ -82,7 +82,7 @@ export function DraftCard({ d }: { d: Draft }) {
             </div>
           </div>
           <div className="space-y-2">
-            {parts.map((p, i) => <TweetPreview key={i} text={p} image={i === 0 ? v?.assetUrl ?? null : null} />)}
+            {parts.map((p, i) => <TweetPreview key={i} text={p} image={i === 0 ? v?.assetUrl ?? null : null} video={i === 0 ? v?.videoUrl ?? null : null} />)}
           </div>
         </div>
       )}
@@ -114,7 +114,7 @@ export function DraftCard({ d }: { d: Draft }) {
   );
 }
 
-function TweetPreview({ text, image }: { text: string; image: string | null }) {
+function TweetPreview({ text, image, video }: { text: string; image: string | null; video: string | null }) {
   return (
     <div className="rounded-xl border border-line bg-bg p-3">
       <div className="flex gap-3">
@@ -122,7 +122,8 @@ function TweetPreview({ text, image }: { text: string; image: string | null }) {
         <div className="min-w-0">
           <div className="text-sm"><span className="font-semibold">You</span> <span className="text-muted">@you · now</span></div>
           <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-snug">{text}</p>
-          {image && (
+          {video && <video src={video} poster={image ?? undefined} controls playsInline preload="none" className="mt-2 max-h-[32rem] rounded-2xl border border-line" />}
+          {image && !video && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={image} alt="" className="mt-2 rounded-2xl border border-line" />
           )}

@@ -1,6 +1,7 @@
 import { createHook, getWorkflowMetadata, sleep } from "workflow";
 import type { Decision } from "@/lib/actions/drafts";
 import type { Format } from "@/lib/formats";
+import type { Role } from "@/lib/growth/times";
 import {
   isPausedStep,
   timingStep,
@@ -41,9 +42,10 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
 /**
  * One post, end to end: plan → draft → Telegram/dashboard approval (with regen loop)
  * → post at the slot (or on timeout if quality clears the bar) → metrics (or your rating) → bandit update.
+ * The day plan starts one of these per slot; `role` says what the slot is for.
  */
 export async function dailyPost(
-  opts: { manual?: boolean; forceTopic?: string; format?: Format; kind?: "daily" | "manual" | "intro"; offsetMinutes?: number } = {},
+  opts: { manual?: boolean; forceTopic?: string; format?: Format; kind?: "daily" | "manual" | "intro"; slot?: string; role?: Role; slotId?: number } = {},
 ) {
   "use workflow";
   const manual = !!opts.manual;
@@ -51,14 +53,14 @@ export async function dailyPost(
   if (!manual && (await isPausedStep())) return { status: "paused" };
 
   const { workflowRunId } = getWorkflowMetadata();
-  const timing = await timingStep(manual, opts.offsetMinutes ?? 0);
+  const timing = await timingStep(manual, opts.slot);
   const token = `approval:${workflowRunId}`;
   const hook = createHook<Decision>({ token });
   const events = hook[Symbol.asyncIterator]();
 
-  let plan = await planStep(opts.forceTopic, opts.format);
+  let plan = await planStep(opts.forceTopic, opts.format, opts.role);
   let draftId = await buildDraft(plan, kind);
-  await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot);
+  await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot, opts.slotId);
 
   const deadline: Promise<Timeout> = sleep(new Date(timing.deadline)).then(() => ({ action: "timeout" }) as const);
   let postNow = manual;
@@ -84,9 +86,9 @@ export async function dailyPost(
         return { status: "skipped", draftId };
       }
       await markStep(draftId, "skipped");
-      if (ev.reason === "topic") plan = await planStep(undefined, opts.format);
+      if (ev.reason === "topic") plan = await planStep(undefined, opts.format, opts.role);
       draftId = await buildDraft(plan, kind);
-      await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot);
+      await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot, opts.slotId);
       continue;
     }
     // approve

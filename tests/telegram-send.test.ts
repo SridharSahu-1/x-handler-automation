@@ -37,7 +37,7 @@ describe("Telegram draft delivery", () => {
     const text = vi.spyOn(tg(), "sendMessage").mockResolvedValue({ message_id: 8 } as never);
     expect(await sendDraftCard(draft())).toBe(8);
     expect(text.mock.calls[0][1]).toContain("a useful post");
-    expect(text.mock.calls[0][1]).toContain("Image preview unavailable");
+    expect(text.mock.calls[0][1]).toContain("Preview unavailable");
     expect(JSON.stringify(text.mock.calls[0][2]?.reply_markup)).toContain("pn:1");
   });
 

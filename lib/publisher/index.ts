@@ -23,7 +23,8 @@ export function publisherMode(): PublisherMode {
 /** Whether the app can change your X profile itself (only the official API allows it). */
 export const canEditProfile = () => publisherMode() === "xapi";
 
-export type PublishInput = { text: string; imageUrl?: string | null; selfReply?: string | null; thread?: string[] | null };
+/** videoUrl wins over imageUrl, which is then only the video's poster. */
+export type PublishInput = { text: string; imageUrl?: string | null; videoUrl?: string | null; selfReply?: string | null; thread?: string[] | null };
 export type PublishResult = {
   provider: PublisherMode;
   /** Known right away for xapi; for buffer once X confirms; for manual when you send the link. */
@@ -44,8 +45,10 @@ export async function publish(p: PublishInput): Promise<PublishResult> {
   }
   if (provider === "xapi") {
     const { postTweet } = await import("../x/client");
-    const png = p.imageUrl ? new Uint8Array(await (await fetch(p.imageUrl)).arrayBuffer()) : null;
-    const r = await postTweet({ text: p.text, png, selfReply: p.selfReply, thread: p.thread });
+    const load = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+    const mp4 = p.videoUrl ? await load(p.videoUrl) : null;
+    const png = !mp4 && p.imageUrl ? await load(p.imageUrl) : null;
+    const r = await postTweet({ text: p.text, png, mp4, selfReply: p.selfReply, thread: p.thread });
     return { provider, ...r, externalId: null, handoff: false };
   }
   if (provider === "buffer") {
@@ -66,7 +69,7 @@ export async function publish(p: PublishInput): Promise<PublishResult> {
  * Copies a post (or thread) to Meta Threads through Buffer. Runs after the X post is out and never
  * throws: a Threads problem must not make the X post look failed (that could double-post on X).
  */
-export async function crossPostToThreads(p: { text: string; imageUrl?: string | null; thread?: string[] | null }): Promise<
+export async function crossPostToThreads(p: { text: string; imageUrl?: string | null; videoUrl?: string | null; thread?: string[] | null }): Promise<
   { status: "posted"; id: string } | { status: "skipped"; why: string } | { status: "failed"; why: string }
 > {
   if (!optionalEnv("BUFFER_API_KEY")) return { status: "skipped", why: "no Buffer key" };
@@ -83,6 +86,25 @@ export async function crossPostToThreads(p: { text: string; imageUrl?: string | 
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     await log("threads", `cross-post failed: ${why}`, { level: "warn" });
+    return { status: "failed", why };
+  }
+}
+
+/** Sends a reel to Instagram through Buffer. Like Threads: after the X post, and never throws. */
+export async function crossPostToInstagram(p: { text: string; videoUrl: string }): Promise<{ status: "posted" | "skipped" | "failed"; why?: string }> {
+  if (!optionalEnv("BUFFER_API_KEY")) return { status: "skipped" };
+  if (isDryRun()) {
+    await log("instagram", `DRY_RUN: would post reel "${p.text.slice(0, 80)}"`);
+    return { status: "skipped" };
+  }
+  try {
+    const { bufferCreateInstagramReel } = await import("./buffer");
+    const post = await bufferCreateInstagramReel(p);
+    if (post.status === "error") return { status: "failed", why: post.error?.message ?? "Buffer reported an error" };
+    return { status: "posted" };
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    await log("instagram", `reel failed: ${why}`, { level: "warn" });
     return { status: "failed", why };
   }
 }
@@ -104,7 +126,7 @@ export type PostMetrics = {
  * - buffer: impressions/reposts from Buffer (refreshed ~daily) + live likes/replies from X's public embed data.
  * - manual: live likes/replies from the embed data, once you've sent the post's link.
  */
-export async function fetchMetrics(post: { provider: string; tweetId: string | null; externalId: string | null }, ownReplies = 0): Promise<PostMetrics | null> {
+export async function fetchMetrics(post: { provider: string; tweetId: string | null; externalId: string | null }, ownReplies = 0, early = false): Promise<PostMetrics | null> {
   if (post.tweetId?.startsWith("dry-")) return null;
   if (post.provider === "xapi" && post.tweetId) {
     const { tweetMetrics } = await import("../x/client");
@@ -113,7 +135,9 @@ export async function fetchMetrics(post: { provider: string; tweetId: string | n
   const counted = post.tweetId ? await publicCounts(post.tweetId).catch(() => null) : null;
   // The embed's reply count includes your own thread posts and source-link reply: those aren't engagement.
   const live = counted ? { ...counted, replies: Math.max(0, counted.replies - ownReplies) } : null;
-  const buffered = post.provider === "buffer" && post.externalId ? await bufferGetPost(post.externalId, true).catch(() => null) : null;
+  // Buffer refreshes about once a day, so early checks only ask it when the live data is missing:
+  // at 3 posts a day the free plan's monthly request limit is close.
+  const buffered = post.provider === "buffer" && post.externalId && !(early && live) ? await bufferGetPost(post.externalId, true).catch(() => null) : null;
   const fromBuffer = buffered?.metrics?.length ? bufferMetrics(buffered.metrics) : null;
   if (!live && !fromBuffer) return null;
   const base = fromBuffer ?? { impressions: 0, likes: 0, replies: 0, reposts: 0, quotes: 0, bookmarks: 0, profileClicks: 0 };

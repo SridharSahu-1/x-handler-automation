@@ -9,6 +9,7 @@ import {
   timestamp,
   jsonb,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export type SourceRef = { title: string; url: string; excerpt?: string; body?: string };
@@ -19,10 +20,23 @@ export type Variant = {
   selfReply?: string;
   asset?: AssetSpec | null;
   assetUrl?: string | null;
+  /** The rendered reel (MP4); assetUrl is then its poster image. */
+  videoUrl?: string | null;
   scores?: GateScores;
   problems?: string[];
 };
-export type AssetSpec =
+/** A short vertical video. skit: characters talking · explainer: a story in a few points. */
+export type ReelSpec = {
+  kind: "reel";
+  style: "skit" | "explainer";
+  hook: string;
+  hookEmoji: string;
+  scenes: { label?: string; emoji: string; text: string }[];
+  end: string;
+  endEmoji: string;
+};
+export type AssetSpec = ImageSpec | ReelSpec;
+export type ImageSpec =
   | { kind: "code"; language: string; code: string; title?: string }
   | { kind: "list"; title: string; items: string[] }
   | { kind: "compare"; title: string; left: string; right: string; rows: [string, string, string][] }
@@ -44,6 +58,8 @@ export type GateScores = {
   professional?: number;
   /** 0-10: how much it reads like a know-it-all lecturing or correcting people. */
   smug?: number;
+  /** 0-10: how current the joke or reference feels (10 = this week, 0 = a meme from years ago). */
+  fresh?: number;
   notes?: string;
 };
 
@@ -62,6 +78,8 @@ export const trends = pgTable(
     url: text("url").notNull(),
     summary: text("summary"),
     score: real("score").default(0).notNull(),
+    /** 0-10: how much followers would miss it if you never mentioned it (separate from how well it fits). */
+    importance: real("importance").default(0).notNull(),
     pillar: text("pillar"),
     usedAt: timestamp("used_at"),
     collectedAt: timestamp("collected_at").defaultNow().notNull(),
@@ -211,6 +229,23 @@ export const growthSnapshots = pgTable("growth_snapshots", {
   posts: integer("posts").notNull(),
   takenAt: timestamp("taken_at").defaultNow().notNull(),
 });
+
+/** The day's posting plan: one row per slot. The unique (day, idx) stops a repeated cron from posting twice. */
+export const postSlots = pgTable(
+  "post_slots",
+  {
+    id: serial("id").primaryKey(),
+    day: text("day").notNull(), // YYYY-MM-DD in your timezone
+    idx: integer("idx").notNull(),
+    role: text("role").notNull(), // news | mix | reel
+    slotAt: timestamp("slot_at").notNull(),
+    status: text("status").notNull().default("planned"), // planned | started | cancelled
+    runId: text("run_id"),
+    draftId: integer("draft_id"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("post_slots_day_idx").on(t.day, t.idx)],
+);
 
 /** Calls to rate-limited free APIs per hour, so the app stays under their caps. */
 export const apiUsage = pgTable(

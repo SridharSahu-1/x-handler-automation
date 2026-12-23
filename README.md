@@ -11,23 +11,50 @@ topics and formats work for you. **It runs at $0**: posting goes through Buffer'
 ## How it works
 
 ```
-Vercel Cron (daily, 16:30 IST)
- └─ Workflow dailyPost (durable, survives restarts)
-     1. collect trends   HN · GitHub · dev.to · Lobsters (+ Reddit if reachable) · what's trending on X (trends24.in)
-                         · Google Trends → LLM scores fit to your pillars (mainstream trends need a clear tech angle)
-     2. pick the post    the post mix decides: thread · trending take · meme · random thought · or (most days)
-                         a research post where a Thompson-sampling bandit picks pillar × format
+Vercel Cron (daily, ~05:30 IST)
+ └─ Workflow dayPlan: picks today's 3 posting times and what each slot is for, then ~2h before each one starts
+     Workflow dailyPost (durable, survives restarts)
+     1. collect trends   Techmeme · Google News India (tech, IT jobs, entertainment) · HN · GitHub · dev.to · Lobsters
+                         · what's trending on X (trends24.in) · Google Trends · meme news
+                         → LLM scores fit to your pillars AND importance (would people notice you missed it?)
+     2. pick the post    news slot: the most important story of the day · reel slot: a short video
+                         · mix slot: thread, trending take, meme, random thought or a research post (bandit)
      3. research         web search (Tavily → Exa → Serper) + Jina Reader full text → source pack
-     4. write            Gemini drafts 3 variants with your style card, interview answers and edit history
-     5. quality gates    anti-slop rules → length → code compiles → fact-check vs sources → critic (Groq)
-                         → report-risk → rewrite up to 2× → novelty vs last 60 days
-     6. assets           code card / list / compare PNG, drawn in code (no AI art)
+     4. write            3 variants, told today's date and what India is talking about this week
+     5. quality gates    anti-slop rules → length → code compiles → fact-check vs sources → critic (Groq), which also
+                         judges the text on meme cards and in reels, and rejects stale jokes → rewrite up to 2×
+                         → novelty vs last 60 days
+     6. assets           code card / list / compare PNG, or the reel (MP4), drawn in code (no AI art)
      7. approval         Telegram card + dashboard: pick variant · edit · approve · post now · regen · skip
      8. post at slot     no reply by the slot → auto-posts ONLY if it passed every gate and scored ≥ the bar
-                         (via Buffer, the X API, or a one-tap handoff to you; see "Posting to X")
-     9. learn            metrics (or your 1-tap rating) → Telegram report → bandit update
-Daily: reply radar finds fresh posts in your niche and drafts replies for YOU to post (never automated). Weekly: digest.
+     9. learn            metrics (or your 1-tap rating) → Telegram report → format bandit + posting-time learner
+4× a day: reply radar finds fresh posts in your niche and drafts replies for YOU to post (never automated). Weekly: digest.
 ```
+
+## The daily plan: 3 posts at the best times
+
+| Slot | Starts as | What goes in it |
+|---|---|---|
+| Morning | 09:30 | 📰 the day's most important story |
+| Midday | 13:30 | 🎲 a post from your mix |
+| Evening | 20:30 | 🎬 a reel |
+
+Those times are weak starting guesses for an Indian audience. Each window has 3-4 candidate times; every post's 24h
+result (views when known, against the median for its own format) updates them, and each morning the app mostly picks the
+best-known time and sometimes tries another. Posts stay at least 3 hours apart. `/plan` and **Analytics → Best posting
+times** show what it has learned. `/slot 09:30 13:30 20:30` fixes the times, `/slot auto` hands them back.
+
+## Reels
+
+`/reel [topic]`, or the reel slot. The writer scripts a **skit** (characters talking, with a twist) or an **explainer**
+(a story in 3-4 scenes); the best script that passes the gates is rendered to a 9:16 MP4 with an original synthesised
+soundtrack (no copyright claims). It posts to X and Threads, and to Instagram when you connect it in Buffer and switch
+it on in Settings.
+
+The motion follows [astra-animation](https://github.com/systoai-design/astra-animation) (MIT): one continuous camera, one
+thing to follow into every scene, landings on the beat. That project is a guide for coding agents plus motion helpers,
+not a video generator, so its helpers are vendored in `lib/video/astra-motion.mjs` and the renderer is this app's own.
+Emoji graphics: [Twemoji](https://github.com/jdecked/twemoji), CC-BY 4.0. `ffmpeg-static` (GPL) encodes the video.
 
 ### What the ranker rewards (production weights from `home-mixer/params/param.rs`)
 | Signal | Weight | | Signal | Weight |
@@ -64,7 +91,8 @@ The app supports three ways to post, and picks one from the keys you set:
 | Reply ideas | finds fresh posts itself via Exa (free key), or paste any post link | same | also reads your target accounts' timelines |
 
 Buffer free limits (Oct 2026): 3 channels, 10 queued posts per channel, 1 API key, ~1,000 API requests per channel per 30 days.
-This app uses about 10–12 requests per post, so 1–3 posts/day fits comfortably.
+This app uses roughly 8–10 requests per post, so 3 posts a day (about 90 a month) fits, without much room to spare.
+Images and videos are attached by URL, which Buffer has deprecated and **removes on April 14, 2027**; before then the app must switch to its upload API (needs a key with `assets:write`).
 Buffer can't fetch private or localhost images, so the Blob store must be **public** (and images only attach in production).
 
 Why not log in to X with a headless browser? X's automation rules forbid non-API scripting of the website, and it's the
@@ -94,7 +122,7 @@ fastest way to get a new account locked. The app never does it.
 - Follow 50–100 developers in your niche **manually**.
 - Reply to bigger dev accounts every day. Paste a post's link in Telegram and you get 2–3 reply options in your voice, with a button that opens X's reply box pre-filled. At 0 followers this matters more than your own posts.
 - Reply to everyone who comments in the first hour.
-- Stay at 1 post a day for the first weeks.
+- Three posts a day is the app's maximum; if quality drops, lower it in Settings.
 
 ## Local development (no keys needed)
 
@@ -116,15 +144,15 @@ PGlite allows one process at a time: stop `pnpm dev` before running `pnpm db:mig
 Checks: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`. `pnpm render:samples` writes example cards to `./samples`.
 
 ## Telegram commands
-`/new [topic]` · `/thread [topic]` · `/trend` · `/meme [topic]` · `/random` · `/status` · `/pause` · `/resume` · `/stats` · `/trends` · `/replies` · `/profile` · `/banner` · `/dp` · `/intro` ·
-`/interview` · `/voice <text>` · `/topics a; b; c` · `/slot HH:mm` · `/delete <postId>` · `/cancel`
+`/new [topic]` · `/thread [topic]` · `/trend` · `/meme [topic]` · `/random` · `/reel [topic]` · `/plan` · `/status` · `/pause` · `/resume` · `/stats` · `/trends` · `/replies` · `/profile` · `/banner` · `/dp` · `/intro` ·
+`/interview` · `/voice <text>` · `/topics a; b; c` · `/slot auto` or `/slot HH:mm …` · `/delete <postId>` · `/cancel`
 Paste any X post link → reply ideas. In manual mode, paste your own post's link after posting so it gets tracked.
 
 ## Layout
 ```
 app/(dashboard)/   overview, drafts, posts, analytics, calendar, trends, replies, voice, profile, settings, logs
 app/api/           telegram webhook, cron (daily/weekly), auth, one-time setup
-workflows/         dailyPost (durable approval + posting + metrics), replySuggestions, weeklyDigest
+workflows/         dayPlan (the 3 slots), dailyPost (durable approval + posting + metrics), replySuggestions, weeklyDigest
 lib/content/       rules (anti-slop), gates (fact-check, critic), draft, research, bandit, novelty, voice
 lib/llm/           Gemini → Groq → OpenRouter fallback chain (+ mock)
 lib/research/      Tavily → Exa → Serper search chain, Jina Reader
@@ -133,6 +161,8 @@ lib/publisher/     how posts reach X: Buffer (free) · manual handoff (free) · 
 lib/x/             X API client (OAuth 1.0a user context), only used when X keys are set
 lib/telegram/      bot + approval cards
 lib/assets/        code/list/compare cards via next/og
+lib/video/         reels: script timing, soundtrack, renderer
+lib/growth/        coach, posting-time learner, day plan
 ```
 
 ## Known limits
@@ -142,7 +172,7 @@ lib/assets/        code/list/compare cards via next/og
 - **Free modes see likes and replies live, but impressions only via Buffer (daily).** Bookmarks and profile clicks need the paid API.
 - **Buffer is a third party.** If they change the free plan, switch to manual mode (remove `BUFFER_API_KEY`) and nothing else changes.
 - **The X profile endpoints are v1.1.** With X API keys, if X removes them from pay-per-use, `pnpm smoke --write` will tell you.
-- **Vercel Hobby cron fires anywhere within its hour.** The workflow sleeps until your exact slot, so this doesn't matter as long as the slot is after the cron hour.
+- **Vercel Hobby cron fires anywhere within its hour.** The workflow sleeps until each exact slot, so this doesn't matter for slots from 07:00 on.
 
 ## Post types
 

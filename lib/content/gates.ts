@@ -5,6 +5,7 @@ import { tweetLength, MAX_TWEET } from "./length";
 import { codeProblems } from "./codecheck";
 import type { GateScores, Variant, SourceRef } from "../db/schema";
 import { isLight } from "../formats";
+import { reelProblems, reelText } from "../video/script";
 
 const criticSchema = z.object({
   human: z.number().min(0).max(10).describe("10 = indistinguishable from a sharp human dev; 0 = obvious AI"),
@@ -16,17 +17,18 @@ const criticSchema = z.object({
   humor: z.number().min(0).max(10).describe("how funny it is to its audience (Indian Twitter for memes, developers for dev jokes); 0 = not funny or not trying to be"),
   professional: z.number().min(0).max(10).describe("credibility: 10 = the author clearly knows their stuff and nothing here is careless, wrong or embarrassing; casual tone, slang, Hinglish and jokes do NOT lower this"),
   smug: z.number().min(0).max(10).describe("10 = reads like a know-it-all: lecturing, correcting people, 'everyone is wrong but me', always a counter-take; 0 = warm, humble or just fun"),
+  fresh: z.number().min(0).max(10).describe("how current it feels: 10 = about something happening this week; 7 = a timeless everyday situation with a new twist; 3 = a joke format or observation everyone has seen many times; 0 = a dead meme or catchphrase from an earlier year"),
   notes: z.string().describe("the single most important fix, specific and short"),
 });
 
-export async function critique(text: string, format?: string | null): Promise<GateScores> {
-  const kind = format === "thread" ? "THREAD (posts separated by ---)" : format === "meme" ? "GENERAL INDIAN MEME POST, not a coding joke (judge it as humour for Indian Twitter)" : format === "random" ? "SHORT STANDALONE THOUGHT" : "POST";
+export async function critique(text: string, format?: string | null, now?: string): Promise<GateScores> {
+  const kind = format === "thread" ? "THREAD (posts separated by ---)" : format === "meme" ? "GENERAL INDIAN MEME POST, not a coding joke (judge it as humour for Indian Twitter)" : format === "random" ? "SHORT STANDALONE THOUGHT" : format === "reel" ? "SHORT VIDEO: its caption, then every line shown on screen (judge a skit as a funny scene for Indian Twitter, an explainer as clear news)" : "POST";
   return llmObject({
     prefer: "groq", // a different model family than the writer catches its tics
     schema: criticSchema,
     system:
       "You are a senior engineer who has spent 10 years on Indian and global dev Twitter, with zero patience for AI-written posts, LinkedIn-style thought leadership, generic takes and engagement bait. You like posts that sound like a real person: funny, warm, honest, sometimes excited, sometimes in Hinglish. Casual tone, lowercase, slang and Hinglish are normal for this audience and are NOT unprofessional. Score harshly; 7+ should be rare.",
-    prompt: `${kind}:\n"""${text}"""\n\nScore it.`,
+    prompt: `${kind}:\n"""${text}"""\n\n${now ? `${now}\n\n` : ""}Score it.`,
     temperature: 0.2,
   });
 }
@@ -52,6 +54,13 @@ export type GateResult = { pass: boolean; problems: string[]; scores?: GateScore
 /** Every post that goes out for this variant: the main post, then thread follow-ups. */
 export const variantPosts = (v: Variant) => [v.text, ...(v.thread ?? [])];
 
+/** What's written on the card or in the reel. For memes and reels that IS the joke, so it's judged with the post. */
+export function assetText(v: Variant): string {
+  if (v.asset?.kind === "reel") return reelText(v.asset);
+  if (v.asset?.kind === "meme") return [v.asset.title, ...v.asset.panels.map((p) => `${p.label}: ${p.text}`)].filter(Boolean).join("\n");
+  return "";
+}
+
 /** Problems that need no LLM: length, slop, slang, links, structure, code. */
 export function cheapProblems(v: Variant, ctx: { bannedPhrases: string[]; format?: string | null }): string[] {
   const problems: string[] = [];
@@ -62,7 +71,7 @@ export function cheapProblems(v: Variant, ctx: { bannedPhrases: string[]; format
     if (len > MAX_TWEET) problems.push(`${label(i)}too long: ${len}/280`);
     if (!t.trim()) problems.push(`${label(i)}empty post`);
   });
-  const all = posts.join("\n\n");
+  const all = [...posts, assetText(v)].filter(Boolean).join("\n\n");
   const slop = slopViolations(all, ctx.bannedPhrases);
   if (slop.length) problems.push(`AI-sounding: ${slop.join(", ")}`);
   // A natural "ngl" is human; a pile of slang is a teenager impression.
@@ -73,6 +82,10 @@ export function cheapProblems(v: Variant, ctx: { bannedPhrases: string[]; format
   if (!isLight(ctx.format) && !v.text.includes("\n") && v.text.length > 140) problems.push("one flat block: split into a hook line, 2-4 short lines, and a takeaway line");
   if (ctx.format === "thread" && (v.thread?.length ?? 0) < 2) problems.push("not a thread: add 3-6 follow-up posts");
   if (ctx.format === "meme" && v.asset?.kind !== "meme") problems.push("meme post needs a meme asset (approve, versus or dialogue)");
+  if (ctx.format === "reel") {
+    if (v.asset?.kind !== "reel") problems.push("reel post needs a reel asset (skit or explainer)");
+    else problems.push(...reelProblems(v.asset));
+  }
   if (v.selfReply && tweetLength(v.selfReply) > MAX_TWEET) problems.push("selfReply too long");
   if (v.asset?.kind === "code") {
     const errs = codeProblems(v.asset.language, v.asset.code);
@@ -85,25 +98,29 @@ export function cheapProblems(v: Variant, ctx: { bannedPhrases: string[]; format
 /** All quality gates for one variant. Cheap deterministic checks run first. */
 export async function runGates(
   v: Variant,
-  ctx: { sourcesText: string; voice: string; bannedPhrases: string[]; personal?: boolean; format?: string | null },
+  ctx: { sourcesText: string; voice: string; bannedPhrases: string[]; personal?: boolean; format?: string | null; now?: string },
 ): Promise<GateResult> {
   const problems = cheapProblems(v, ctx);
   if (problems.length) return { pass: false, problems };
 
-  const all = variantPosts(v).join("\n---\n");
+  const card = assetText(v);
+  const all = variantPosts(v).join("\n---\n") + (card ? `\n\n[${v.asset?.kind === "reel" ? "THE VIDEO, scene by scene" : "TEXT ON THE MEME CARD"}]\n${card}` : "");
   // Jokes about a real moment (a CEO's scandal, a celebrity's remark) are where made-up "facts" hurt most:
   // always fact-check them against the news they came from.
-  const topical = !!ctx.sourcesText.trim() && (ctx.format === "meme" || ctx.format === "trending");
+  const topical = !!ctx.sourcesText.trim() && (ctx.format === "meme" || ctx.format === "trending" || ctx.format === "reel");
   const unsupported = await unsupportedClaims(all, ctx.sourcesText, ctx.voice, topical);
   if (unsupported.length) problems.push(`unsupported claims: ${unsupported.join("; ")}`);
 
-  const scores = await critique(all, ctx.format);
-  const light = isLight(ctx.format);
+  const scores = await critique(all, ctx.format, ctx.now);
+  // A skit is a joke; an explainer is news and has to be specific.
+  const skit = v.asset?.kind === "reel" && v.asset.style === "skit";
+  const light = isLight(ctx.format) || skit;
   if (scores.human < 7) problems.push(`sounds AI-written (${scores.human}/10): ${scores.notes}`);
   if ((scores.originality ?? 10) < 6) problems.push(`generic angle (${scores.originality}/10): ${scores.notes}`);
   // Jokes and one-liners aren't meant to carry versions and numbers; they have to be funny or sharp instead.
   if (!light && scores.specificity < 6) problems.push(`too vague (${scores.specificity}/10): ${scores.notes}`);
-  if (ctx.format === "meme" && (scores.humor ?? 0) < 5) problems.push(`not funny enough (${scores.humor ?? 0}/10): ${scores.notes}`);
+  if ((ctx.format === "meme" || skit) && (scores.humor ?? 0) < 5) problems.push(`not funny enough (${scores.humor ?? 0}/10): ${scores.notes}`);
+  if ((light || ctx.format === "trending") && (scores.fresh ?? 10) < 5) problems.push(`stale joke (freshness ${scores.fresh}/10): people have seen this one. Tie it to something from RIGHT NOW or find a new twist`);
   if ((scores.professional ?? 10) < 5) problems.push(`careless or not credible (${scores.professional}/10): ${scores.notes}`);
   if ((scores.smug ?? 0) >= 6) problems.push(`sounds like a know-it-all (${scores.smug}/10): make it warmer, funnier or more curious, not a correction`);
   if (scores.reportRisk > 3) problems.push(`report risk ${scores.reportRisk}/10: ${scores.notes}`);

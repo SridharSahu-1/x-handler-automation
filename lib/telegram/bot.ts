@@ -20,6 +20,7 @@ import { sendDraftCard, refreshDraftCard } from "./send";
 import { storeFile } from "../assets/store";
 import { recentUnusedTrends, collectTrends } from "../trends";
 import { slotDate, fmtLocal } from "../time";
+import { minutes, MIN_GAP_MIN } from "../growth/times";
 import { dailyPost } from "@/workflows/daily-post";
 import type { Format } from "../formats";
 import { replySuggestions } from "@/workflows/replies";
@@ -43,6 +44,12 @@ const HELP = `<b>Growing (your daily coach)</b>
 /follow - a few accounts worth following
 I message you at 9:00 with the plan and at 21:00 with the recap.
 
+<b>Your 3 posts a day</b>
+/plan - today's posts and times, and which times work best for you
+/slot auto - let me pick the best times (default)
+/slot 09:30 13:30 20:30 - fix the times yourself (1 to 3)
+/reel [topic] - make a short vertical video now
+
 <b>Commands</b>
 /login - get a dashboard sign-in link (valid for 5 minutes)
 /new [topic] - draft a post now (optionally about a topic)
@@ -64,7 +71,6 @@ I message you at 9:00 with the plan and at 21:00 with the recap.
 /interview - redo the voice interview
 /voice &lt;text&gt; - add something you wrote as a voice sample
 /topics a; b; c; d - set content pillars
-/slot HH:mm - set daily posting time
 /delete &lt;postId&gt; - delete a post
 /cancel - leave edit/interview mode`;
 
@@ -271,6 +277,23 @@ export function getBot() {
   bot.command(["trend", "trending"], startFormat("trending", "a take on what's trending"));
   bot.command("meme", startFormat("meme", "a meme"));
   bot.command("random", startFormat("random", "a random thought"));
+  bot.command(["reel", "video"], startFormat("reel", "a reel (script, checks, then the video)"));
+
+  bot.command("plan", async (ctx) => {
+    const s = await getSettings();
+    const { todaysPlan, bestTimes, usualTimes, usualRoles, ROLE_LABELS } = await import("../growth/plan");
+    const clock = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: s.timezone, hour: "2-digit", minute: "2-digit" });
+    const rows = await todaysPlan(s);
+    const usual = await usualTimes(s);
+    const roles = usualRoles(s, usual.length);
+    const lines = rows.length
+      ? ["🗓 <b>Today</b>", ...rows.map((r) => `${clock(r.at)} · ${ROLE_LABELS[r.role]} · <i>${r.state}</i>${r.text ? `\n   ${escapeHtml(r.text.split("\n")[0].slice(0, 90))}` : ""}`)]
+      : ["🗓 <b>No plan yet today</b> (I make it around 5:30 every morning). Most likely:", ...usual.map((t, i) => `${t} · ${ROLE_LABELS[roles[i]]}`)];
+    const times = s.fixedSlots.length
+      ? ["", `⏰ Times fixed by you. /slot auto to let me pick.`]
+      : ["", "⏰ <b>Best times so far</b> (chance of beating your median post)", ...(await bestTimes(s)).map((w) => `${w.window}: ${w.times.map((t) => `${t.time} ${Math.round(t.mean * 100)}%${t.posts ? ` (${t.posts})` : ""}`).join(" · ")}`), "<i>(n) = your posts at that time. With no number it's still a starting guess.</i>"];
+    return ctx.reply([...lines, ...times].join("\n"), { parse_mode: "HTML" });
+  });
 
   bot.command("intro", async (ctx) => {
     const s = await getSettings();
@@ -346,7 +369,8 @@ export function getBot() {
     const s = await getSettings();
     const pending = await latestPendingDraft();
     const [lastPost] = await db().select().from(schema.posts).orderBy(desc(schema.posts.id)).limit(1);
-    const next = slotDate(s.slotTime, s.timezone, new Date(), true);
+    const { nextSlot } = await import("../growth/plan");
+    const next = await nextSlot(s);
     return ctx.reply(
       [
         s.paused ? "⏸ PAUSED" : "▶️ Running",
@@ -452,10 +476,17 @@ export function getBot() {
     return ctx.reply(`Pillars set: ${pillars.join(" · ")}`);
   });
   bot.command("slot", async (ctx) => {
-    const v = (ctx.match ?? "").trim();
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) return ctx.reply("Usage: /slot 19:30");
-    await setSetting("slotTime", v);
-    return ctx.reply(`Daily slot set to ${v}. Note the daily cron fires at 16:30 IST; slots before that post on the next run's day.`);
+    const arg = (ctx.match ?? "").trim();
+    if (arg === "auto") {
+      await setSetting("fixedSlots", []);
+      return ctx.reply("⏰ I'll pick the times and keep learning from your numbers. /plan shows them. Starts with tomorrow's plan.");
+    }
+    const times = [...new Set(arg.split(/[\s,]+/).filter(Boolean))].sort();
+    if (!times.length || times.length > 3 || !times.every((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t))) return ctx.reply("Usage: /slot 09:30 13:30 20:30 (1 to 3 times), or /slot auto");
+    if (minutes(times[0]) < 7 * 60) return ctx.reply("The day is planned around 5:30-6:30 and drafting needs time, so the earliest slot is 07:00.");
+    const tight = times.some((t, i) => i > 0 && minutes(t) - minutes(times[i - 1]) < MIN_GAP_MIN);
+    await setSetting("fixedSlots", times);
+    return ctx.reply(`Fixed: ${times.join(", ")}. Starts with tomorrow's plan.${tight ? "\n⚠️ Some are less than 3 hours apart, so those posts will compete with each other." : ""}`);
   });
   bot.command("delete", async (ctx) => {
     const id = Number(ctx.match);

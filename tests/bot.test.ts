@@ -101,11 +101,17 @@ describe("telegram bot", () => {
   it("validates /slot and /topics", async () => {
     await bot.handleUpdate(msg("/slot 25:99"));
     expect(lastText()).toContain("Usage");
-    await bot.handleUpdate(msg("/slot 20:15"));
+    await bot.handleUpdate(msg("/slot 05:00"));
+    expect(lastText()).toContain("earliest slot is 07:00");
+    await bot.handleUpdate(msg("/slot 20:15 09:30"));
     await bot.handleUpdate(msg("/topics Rust; Postgres; career"));
     const { getSettings } = await import("@/lib/settings");
     const s = await getSettings();
-    expect(s.slotTime).toBe("20:15");
+    expect(s.fixedSlots).toEqual(["09:30", "20:15"]);
+    await bot.handleUpdate(msg("/plan"));
+    expect(lastText()).toContain("09:30");
+    await bot.handleUpdate(msg("/slot auto"));
+    expect((await getSettings()).fixedSlots).toEqual([]);
     expect(s.pillars).toEqual(["Rust", "Postgres", "career"]);
   });
 

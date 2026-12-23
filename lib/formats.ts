@@ -17,7 +17,10 @@ export const EXTRA_FORMATS = [
   "build", // build in public: what you built/learned, from your own /build notes
 ] as const;
 
-export const FORMATS = [...CORE_FORMATS, ...EXTRA_FORMATS] as const;
+/** Short vertical videos. They get their own slots in the day's plan, so they aren't part of the mix. */
+export const REEL_FORMAT = "reel" as const;
+
+export const FORMATS = [...CORE_FORMATS, ...EXTRA_FORMATS, REEL_FORMAT] as const;
 export type Format = (typeof FORMATS)[number];
 export type CoreFormat = (typeof CORE_FORMATS)[number];
 export type ExtraFormat = (typeof EXTRA_FORMATS)[number];
@@ -33,7 +36,7 @@ export type Mix = Record<ExtraFormat, number>;
 export const DEFAULT_MIX: Mix = { thread: 0.1, trending: 0.18, meme: 0.18, random: 0.14, build: 0.08 };
 
 /** Formats casual enough to be written in Hinglish. Tips, lists, threads and news stay in English so they travel globally. */
-const HINGLISH_FORMATS = new Set(["meme", "random", "trending", "take", "question"]);
+const HINGLISH_FORMATS = new Set(["meme", "random", "trending", "take", "question", "reel"]);
 
 /**
  * Whether a draft is written in Hinglish. Derived from the draft id (not Math.random) so the

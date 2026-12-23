@@ -29,6 +29,13 @@
       "when": 1797356433236,
       "tag": "0003_growth_coach",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798044152569,
+      "tag": "0004_daily_plan",
+      "breakpoints": true
     }
   ]
 }

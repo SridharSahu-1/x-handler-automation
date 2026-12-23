@@ -91,12 +91,14 @@ export async function saveSettings(formData: FormData) {
   const num = (k: string, d: number) => (formData.has(k) ? Number(formData.get(k)) : d);
   const next: Partial<Settings> = {
     pillars: lines("pillars").length ? lines("pillars") : s.pillars,
-    slotTime: /^\d\d:\d\d$/.test(String(formData.get("slotTime"))) ? String(formData.get("slotTime")) : s.slotTime,
+    fixedSlots: [...new Set(String(formData.get("fixedSlots") ?? "").match(/\b([01]\d|2[0-3]):[0-5]\d\b/g) ?? [])].sort().filter((t) => t >= "07:00").slice(0, 3),
     timezone: String(formData.get("timezone") || s.timezone),
     jitterMinutes: num("jitterMinutes", s.jitterMinutes),
     approvalTimeoutMinutes: num("approvalTimeoutMinutes", s.approvalTimeoutMinutes),
     autoPostThreshold: num("autoPostThreshold", s.autoPostThreshold),
     postsPerDay: Math.min(3, Math.max(1, num("postsPerDay", s.postsPerDay))),
+    reelsPerDay: Math.min(3, Math.max(0, num("reelsPerDay", s.reelsPerDay))),
+    crossPostInstagram: formData.get("crossPostInstagram") === "on",
     dailyXReadBudget: num("dailyXReadBudget", s.dailyXReadBudget),
     replySuggestionsPerDay: num("replySuggestionsPerDay", s.replySuggestionsPerDay),
     crossPostThreads: formData.get("crossPostThreads") === "on",

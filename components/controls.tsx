@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, inputCls } from "./ui";
 import { setPaused, newDraft } from "@/app/(dashboard)/actions";
-import { CORE_FORMATS, EXTRA_FORMATS } from "@/lib/formats";
+import { CORE_FORMATS, EXTRA_FORMATS, REEL_FORMAT } from "@/lib/formats";
 
 export function PauseToggle({ paused }: { paused: boolean }) {
   const [pending, start] = useTransition();
@@ -26,7 +26,7 @@ export function NewDraftButton({ withTopic = false }: { withTopic?: boolean }) {
       {withTopic && <input className={`${inputCls} w-64`} placeholder="Optional topic or URL" value={topic} onChange={(e) => setTopic(e.target.value)} />}
       <select aria-label="Format" className={`${inputCls} w-40`} value={format} onChange={(e) => setFormat(e.target.value)}>
         <option value="">Any format</option>
-        {EXTRA_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
+        {[REEL_FORMAT, ...EXTRA_FORMATS].map((f) => <option key={f} value={f}>{f}</option>)}
         <optgroup label="Research post">
           {CORE_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
         </optgroup>

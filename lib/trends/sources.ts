@@ -190,9 +190,58 @@ export async function memeNews(): Promise<RawTrend[]> {
   return out;
 }
 
+/** <item>s of an RSS feed. */
+async function rssItems(url: string): Promise<{ title: string; link: string; publisher: string; ageHours: number }[]> {
+  const res = await fetch(url, { headers: { "user-agent": BROWSER_UA } });
+  if (!res.ok) return [];
+  const xml = await res.text();
+  return [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => {
+    const tag = (name: string) => decodeXml(m[1].match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`))?.[1] ?? "");
+    const publisher = tag("source");
+    const title = tag("title");
+    return {
+      title: publisher && title.endsWith(` - ${publisher}`) ? title.slice(0, -(publisher.length + 3)).trim() : title,
+      link: tag("link"),
+      publisher,
+      ageHours: hoursSince(tag("pubDate") || Date.now()),
+    };
+  });
+}
+
+/** Techmeme's front page: the tech stories its editors rank as the day's most important. */
+export async function techmeme(): Promise<RawTrend[]> {
+  const items = await rssItems("https://www.techmeme.com/feed.xml");
+  return items.map((t, rank) => ({
+    source: "techmeme",
+    // Headlines end with the outlet: "... (Jane Doe/Bloomberg)".
+    title: clip(t.title.replace(/\s*\([^()]*\)\s*$/, ""), 220),
+    url: t.link,
+    summary: `Techmeme front page, #${rank + 1}`,
+    points: items.length - rank,
+    ageHours: t.ageHours,
+  }));
+}
+
+const INDIA_NEWS: [source: string, label: string, url: string][] = [
+  ["news-tech", "Technology news, India", "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en"],
+  ["news-it", "Indian IT, startups and jobs", `https://news.google.com/rss/search?q=${encodeURIComponent("(TCS OR Infosys OR Wipro OR layoffs OR UPI OR startup OR \"software engineers\") when:1d")}&hl=en-IN&gl=IN&ceid=IN:en`],
+  ["news-culture", "Entertainment news, India", "https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-IN&gl=IN&ceid=IN:en"],
+];
+
+/** Google News India: the tech, IT-jobs and pop-culture stories Indian readers are seeing today. */
+export async function indiaNews(): Promise<RawTrend[]> {
+  const feeds = await Promise.allSettled(INDIA_NEWS.map(([, , url]) => rssItems(url)));
+  return feeds.flatMap((f, i) => {
+    if (f.status !== "fulfilled") return [];
+    const [source, label] = INDIA_NEWS[i];
+    const items = f.value.slice(0, 25);
+    return items.map((t, rank) => ({ source, title: t.title, url: t.link, summary: `${label} (${t.publisher || "Google News"})`, points: items.length - rank, ageHours: t.ageHours }));
+  });
+}
+
 const BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 /** Sources that say what the wider internet (not just dev sites) is talking about right now. */
-export const HOT_SOURCES = new Set(["x", "google", "memes"]);
+export const HOT_SOURCES = new Set(["x", "google", "memes", "news-culture"]);
 
-export const ALL_SOURCES = { hackerNews, githubTrending, reddit, devto, lobsters, xTrends, googleTrends, memeNews };
+export const ALL_SOURCES = { hackerNews, githubTrending, reddit, devto, lobsters, xTrends, googleTrends, memeNews, techmeme, indiaNews };

@@ -5,6 +5,7 @@ import { ImpressionsChart, HourChart } from "@/components/charts";
 import { postsWithMetrics } from "@/lib/queries";
 import { getSettings, FORMATS } from "@/lib/settings";
 import { armKey, armTrials } from "@/lib/content/bandit";
+import { bestTimes } from "@/lib/growth/plan";
 
 export default function Page() {
   return (
@@ -20,6 +21,7 @@ export default function Page() {
 async function Body() {
   await connection();
   const [posts, s] = await Promise.all([postsWithMetrics(200), getSettings()]);
+  const times = await bestTimes(s);
   const live = posts.filter((p) => !p.deleted);
   if (!live.length) return <Empty>No data yet. Analytics fill in after your first posts reach their +24h check.</Empty>;
 
@@ -42,6 +44,17 @@ async function Body() {
       <Card title="Impressions per day"><ImpressionsChart data={days} /></Card>
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Avg score by posting hour"><HourChart data={hours} /></Card>
+        <Card title="Best posting times">
+          <div className="space-y-2 text-sm">
+            {times.map((w) => (
+              <div key={w.window} className="flex flex-wrap gap-x-4 gap-y-1">
+                <span className="w-16 text-muted">{w.window}</span>
+                {w.times.map((t) => <span key={t.time} className="tabular-nums">{t.time} <b>{Math.round(t.mean * 100)}%</b> <span className="text-muted">{t.posts ? `${t.posts} posts` : "guess"}</span></span>)}
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-muted">Chance a post at that time beats your median. Starts as a guess and moves with your results.</p>
+        </Card>
         <Card title="Top posts">
           <ol className="space-y-2 text-sm">
             {[...live].sort((a, b) => (best(b)?.score ?? 0) - (best(a)?.score ?? 0)).slice(0, 5).map((p) => (

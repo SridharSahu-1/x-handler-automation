@@ -70,9 +70,29 @@ export async function bufferThreadsChannelId(): Promise<string | null> {
   return found;
 }
 
+type Media = { imageUrl?: string | null; videoUrl?: string | null };
+
+/**
+ * Media by public URL. Buffer has deprecated `url` in favour of uploading first and passing the asset
+ * id (needs an API key with the assets:write scope) and removes it on April 14, 2027.
+ */
+const bufferAssets = (p: Media) => (p.videoUrl ? [{ video: { url: p.videoUrl } }] : p.imageUrl ? [{ image: { url: p.imageUrl } }] : []);
+
+let _instagramChannel: string | null = null;
+/** Your connected Instagram channel, or null. */
+export async function bufferInstagramChannelId(): Promise<string | null> {
+  return (_instagramChannel ??= optionalEnv("BUFFER_INSTAGRAM_CHANNEL_ID") ?? (await findChannel("instagram")));
+}
+
+export async function bufferCreateInstagramReel(p: { text: string; videoUrl: string }): Promise<BufferPost> {
+  const channelId = await bufferInstagramChannelId();
+  if (!channelId) throw new Error("No Instagram channel connected in Buffer.");
+  return createPost({ channelId, text: p.text, schedulingType: "automatic", mode: "shareNow", assets: bufferAssets(p), metadata: { instagram: { type: "reel", shouldShareToFeed: true } } });
+}
+
 /** Threads (Meta) post input. A chain goes in metadata.threads.thread, root post included. */
-export function bufferThreadsInput(channelId: string, p: { text: string; imageUrl?: string | null; thread?: string[] | null }) {
-  const assets = p.imageUrl ? [{ image: { url: p.imageUrl } }] : [];
+export function bufferThreadsInput(channelId: string, p: Media & { text: string; thread?: string[] | null }) {
+  const assets = bufferAssets(p);
   const rest = (p.thread ?? []).filter((t) => t.trim());
   return {
     channelId,
@@ -84,15 +104,15 @@ export function bufferThreadsInput(channelId: string, p: { text: string; imageUr
   };
 }
 
-export async function bufferCreateThreadsPost(p: { text: string; imageUrl?: string | null; thread?: string[] | null }): Promise<BufferPost> {
+export async function bufferCreateThreadsPost(p: Media & { text: string; thread?: string[] | null }): Promise<BufferPost> {
   const channelId = await bufferThreadsChannelId();
   if (!channelId) throw new Error("No Threads channel connected in Buffer.");
   return createPost(bufferThreadsInput(channelId, p));
 }
 
 /** Builds the createPost input. Thread follow-ups and the self-reply go out as the next items of an X thread. */
-export function bufferPostInput(channelId: string, p: { text: string; imageUrl?: string | null; selfReply?: string | null; thread?: string[] | null }) {
-  const assets = p.imageUrl ? [{ image: { url: p.imageUrl } }] : [];
+export function bufferPostInput(channelId: string, p: Media & { text: string; selfReply?: string | null; thread?: string[] | null }) {
+  const assets = bufferAssets(p);
   const rest = [...(p.thread ?? []), ...(p.selfReply ? [p.selfReply] : [])].filter((t) => t.trim());
   return {
     channelId,
@@ -106,7 +126,7 @@ export function bufferPostInput(channelId: string, p: { text: string; imageUrl?:
   };
 }
 
-export async function bufferCreatePost(p: { text: string; imageUrl?: string | null; selfReply?: string | null; thread?: string[] | null }): Promise<BufferPost> {
+export async function bufferCreatePost(p: Media & { text: string; selfReply?: string | null; thread?: string[] | null }): Promise<BufferPost> {
   return createPost(bufferPostInput(await bufferChannelId(), p));
 }
 

@@ -7,11 +7,11 @@ export function mockObject(system: string | undefined, prompt: string): unknown 
   const sys = system ?? "";
   if (prompt.includes("fit 0-10")) {
     const pillars = [...prompt.matchAll(/^\d+\. (.+)$/gm)].map((m) => m[1]);
-    const items = [...prompt.matchAll(/^(\d+)\. \[/gm)].map((m, k) => ({ i: Number(m[1]), pillar: pillars[k % Math.max(1, Math.min(4, pillars.length))] ?? "none", fit: 8 - (k % 4) }));
+    const items = [...prompt.matchAll(/^(\d+)\. \[/gm)].map((m, k) => ({ i: Number(m[1]), pillar: pillars[k % Math.max(1, Math.min(4, pillars.length))] ?? "none", fit: 8 - (k % 4), importance: 6 - (k % 4) }));
     return { items };
   }
   if (sys.includes("strict fact checker")) return { unsupported: [] };
-  if (sys.includes("senior engineer")) return { human: 8, specificity: 8, value: 7, reportRisk: 1, originality: 8, personal: 0, humor: 7, professional: 8, smug: 1, notes: "fine" };
+  if (sys.includes("senior engineer")) return { human: 8, specificity: 8, value: 7, reportRisk: 1, originality: 8, personal: 0, humor: 7, professional: 8, smug: 1, fresh: 8, notes: "fine" };
   const format = prompt.match(/^FORMAT: (\S+)/m)?.[1];
   if (prompt.includes("Return the rewritten variant")) return { variant: variant(0, format) };
   if (prompt.includes("genuinely different variants")) return { variants: (format === "thread" ? [0, 1] : [0, 1, 2]).map((i) => variant(i, format)) };
@@ -46,6 +46,7 @@ const MEMES = [
 // Shaped like the writer's raw output (nullable fields), not the stored Variant.
 function variant(i: number, format?: string) {
   if (format === "meme") return { selfReply: null, thread: [], ...MEMES[i % MEMES.length] };
+  if (format === "reel") return { selfReply: null, thread: [], text: "every family group right now", asset: { kind: "reel", style: "skit", hook: "Mummy finds the AI photo app", hookEmoji: "📱", scenes: [{ label: "Mummy", emoji: "👩", text: "Beta, isme mera saree wala photo banao" }, { label: "Me", emoji: "🧑‍💻", text: "Mummy, login karna padega" }, { label: "Mummy", emoji: "👩", text: "Password? Sharma aunty ko pata hai" }].slice(0, 2 + (i % 2)), end: "Sharma aunty ko sab pata hai", endEmoji: "😭" } };
   if (format === "random") return { selfReply: null, thread: [], asset: null, text: ["The fastest code is the code you deleted in review.", "Every TODO is a promise to a stranger: future you.", "Naming things is hard because it's design wearing a disguise."][i % 3] };
   const v = VARIANTS[i % VARIANTS.length];
   const base = { selfReply: null, ...v, asset: v.asset && v.asset.kind === "code" ? { title: null, ...v.asset } : v.asset };

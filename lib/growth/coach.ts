@@ -1,13 +1,16 @@
 import { InlineKeyboard } from "grammy";
-import { and, desc, eq, gte, lt } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings } from "../settings";
+import { latestMetrics } from "../queries";
 import { notify } from "../telegram/send";
 import { hasMonid, xProfile, type XProfile } from "../research/monid";
 import { myHandle } from "../actions/comments";
 import { followSuggestions, regulars } from "./accounts";
 import { RADAR_RUNS } from "../actions/replies";
 import { slotDate } from "../time";
+import { dayKey } from "./times";
+import { todaysPlan, ROLE_LABELS } from "./plan";
 
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 
@@ -19,7 +22,7 @@ export const TIPS = [
   "A reply from someone who follows you back is weighted 4× a normal reply on your posts. Mutuals are the whole game early on.",
   "Likes barely move ranking (0.7). A reply is 5, a quote 7, someone copying your link to share it 20. Write things people want to answer or send to a friend.",
   "New accounts get a trial: posts under 2 hours old with under 200 views get shown to some strangers. Be online for the first hour to reply to every comment.",
-  "Your 2nd post in someone's feed counts half, the 3rd a quarter. One good post beats three rushed ones.",
+  "Your 2nd post in someone's feed counts half, the 3rd a quarter. That's why your 3 posts are spread at least 3 hours apart.",
   "Posts older than 48 hours never appear in For You again. Replying on a 2-day-old post is wasted effort; aim for posts under 6 hours old.",
   "\"Not interested\" (-62) and mutes (-59) hurt far more than likes help. Stay in your lane: Indian dev life, tech, and memes your audience gets.",
   "Engagement bait (\"reply YES if…\", \"follow for follow\") gets labelled by Grok and loses its reply and share points. Ask real questions instead.",
@@ -36,7 +39,6 @@ export function tipOfDay(now = new Date()) {
   return TIPS[Math.floor(now.getTime() / 864e5) % TIPS.length];
 }
 
-const dayKey = (tz: string, d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d);
 const localMidnight = (tz: string, now = new Date()) => slotDate("00:00", tz, now);
 
 /** Your profile right now, saved as today's snapshot. Null without Monid or a known handle. */
@@ -111,7 +113,10 @@ export async function morningBriefing() {
   else if (following < GOALS.followingCap) lines.push(`${n++}. 👥 <b>Follow ${GOALS.follows} Indian devs</b> (1k-50k followers) whose posts you'd reply to.`);
   if (regs.length) lines.push(`${n++}. ⭐ <b>Check your regulars</b> and reply to anything new (buttons below).`);
   else lines.push(`${n++}. ⭐ <b>Pick your regulars</b>: tap ⭐ on reply ideas, or /regular handle. Aim for ${GOALS.regulars} people you reply to most days.`);
-  lines.push(`${n++}. 📝 <b>Your post goes out at ${s.slotTime}</b>: be online for ~45 min after it to reply to every comment.`);
+  const clock = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: s.timezone, hour: "2-digit", minute: "2-digit" });
+  const plan = await todaysPlan(s);
+  if (plan.length) lines.push(`${n++}. 📝 <b>Your posts today</b>: ${plan.map((x) => `${clock(x.at)} ${ROLE_LABELS[x.role]}`).join(" · ")}. Drafts arrive ~2h before each. Be online for ~45 min after each one to reply to every comment.`);
+  else lines.push(`${n++}. 📝 <b>No posts planned today</b>. /new, /reel or /meme makes one now.`);
   for (const f of fixes) lines.push(`${n++}. ${f}`);
   lines.push("", `💡 ${tipOfDay()}`);
 
@@ -136,8 +141,10 @@ export async function eveningRecap() {
   const today = localMidnight(s.timezone);
   const done = await repliesDone(today);
   const week = await repliesDone(new Date(Date.now() - 7 * 864e5));
-  const [post] = await db().select().from(schema.posts).where(gte(schema.posts.postedAt, today)).orderBy(desc(schema.posts.id)).limit(1);
-  const [m] = post ? await db().select().from(schema.metrics).where(eq(schema.metrics.postId, post.id)).orderBy(desc(schema.metrics.fetchedAt)).limit(1) : [];
+  const posts = await db().select().from(schema.posts).where(and(gte(schema.posts.postedAt, today), eq(schema.posts.deleted, false))).orderBy(schema.posts.id);
+  const numbers = posts.length ? latestMetrics(await db().select().from(schema.metrics).where(inArray(schema.metrics.postId, posts.map((x) => x.id)))) : new Map<number, typeof schema.metrics.$inferSelect>();
+  const all = [...numbers.values()];
+  const total = (k: "likes" | "replies") => (all.length ? all.reduce((t, x) => t + x[k], 0) : null);
 
   const lines = ["🌙 <b>How today went</b>"];
   lines.push(`💬 Replies: <b>${done.length}/${GOALS.replies}</b>${done.length >= GOALS.replies ? " 🔥" : ""}`);
@@ -145,8 +152,11 @@ export async function eveningRecap() {
     const d1 = await followerDelta(p.followers, 1, s.timezone);
     lines.push(`📈 Followers: <b>${p.followers}</b>${d1 !== null ? ` (${signed(d1)} today)` : ""}`);
   }
-  if (post) lines.push(`📝 Today's post: ${m ? `👁 ${m.impressions} · ❤️ ${m.likes} · 💬 ${m.replies}` : "no numbers yet"}`);
-  lines.push("", ...suggestions({ repliesToday: done.length, repliesWeek: week.length, followersDelta7: p ? await followerDelta(p.followers, 7, s.timezone) : null, postLikes: m?.likes ?? null, postReplies: m?.replies ?? null, regulars: (await regulars()).length }));
+  for (const post of posts) {
+    const m = numbers.get(post.id);
+    lines.push(`📝 ${esc((post.format ?? "post"))} #${post.id}: ${m ? `👁 ${m.impressions} · ❤️ ${m.likes} · 💬 ${m.replies}` : "no numbers yet"}`);
+  }
+  lines.push("", ...suggestions({ repliesToday: done.length, repliesWeek: week.length, followersDelta7: p ? await followerDelta(p.followers, 7, s.timezone) : null, postLikes: total("likes"), postReplies: total("replies"), regulars: (await regulars()).length }));
   lines.push("", "🛠 What did you build or learn today? Send <code>/build one line about it</code> and I'll turn it into a build-in-public post.");
   await notify(lines.join("\n"));
 }
@@ -159,8 +169,8 @@ export function suggestions(d: { repliesToday: number; repliesWeek: number; foll
   else if (d.repliesToday >= GOALS.replies) out.push("👉 Goal hit. Tomorrow, reply to the same regulars again: repetition is what turns into follow-backs.");
   if (d.regulars < 5) out.push("👉 Add regulars: tap ⭐ on a reply idea when the author feels like your kind of person.");
   if (d.followersDelta7 !== null && d.followersDelta7 <= 0 && d.repliesWeek >= 50) out.push("👉 Replies but no new followers this week: check your bio and pinned post. Profile visitors need a reason to follow.");
-  if (d.postReplies) out.push("👉 Your post got comments: reply to each one (each back-and-forth counts as a reply for X's ranking).");
-  else if (d.postLikes === 0) out.push("👉 Your post got no likes. Normal at this size: posts start working once you have mutuals. Keep replying.");
+  if (d.postReplies) out.push("👉 Your posts got comments: reply to each one (each back-and-forth counts as a reply for X's ranking).");
+  else if (d.postLikes === 0) out.push("👉 No likes today. Normal at this size: posts start working once you have mutuals. Keep replying.");
   return out;
 }
 

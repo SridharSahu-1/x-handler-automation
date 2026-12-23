@@ -5,7 +5,8 @@ import { Card, Stat, Badge, PageTitle, Skeleton, Empty } from "@/components/ui";
 import { PauseToggle, NewDraftButton } from "@/components/controls";
 import { overviewData } from "@/lib/queries";
 import { getSettings } from "@/lib/settings";
-import { slotDate, fmtLocal } from "@/lib/time";
+import { fmtLocal } from "@/lib/time";
+import { nextSlot, todaysPlan, ROLE_LABELS } from "@/lib/growth/plan";
 import { isDryRun, optionalEnv } from "@/lib/env";
 import { publisherMode } from "@/lib/publisher";
 import { Countdown } from "@/components/countdown";
@@ -24,7 +25,7 @@ export default function Page() {
 async function Overview() {
   await connection();
   const [s, data] = await Promise.all([getSettings(), overviewData()]);
-  const next = slotDate(s.slotTime, s.timezone, new Date(), true);
+  const [next, plan] = await Promise.all([nextSlot(s), todaysPlan(s)]);
   const sum = (k: "impressions" | "likes" | "replies" | "bookmarks") => [...data.metrics.values()].reduce((t, m) => t + m[k], 0);
   const pending = data.drafts.find((d) => d.status === "pending");
   const providers = [
@@ -60,6 +61,22 @@ async function Overview() {
         <Stat label="Impressions (7d)" value={sum("impressions").toLocaleString()} />
         <Stat label="Replies · Bookmarks" value={`${sum("replies")} · ${sum("bookmarks")}`} />
       </div>
+      <Card title="Today's plan">
+        {plan.length ? (
+          <ul className="space-y-2 text-sm">
+            {plan.map((p) => (
+              <li key={p.at.toISOString()} className="flex items-baseline gap-3">
+                <span className="w-28 shrink-0 tabular-nums text-muted">{fmtLocal(p.at, s.timezone)}</span>
+                <span className="shrink-0">{ROLE_LABELS[p.role]}</span>
+                <Badge tone={p.state}>{p.state}</Badge>
+                {p.text && <span className="truncate text-muted">{p.text}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Empty>No plan yet today. It&apos;s made around 05:30 IST each morning.</Empty>
+        )}
+      </Card>
       <div className="grid gap-4 md:grid-cols-2">
         <Card title="Today's draft" right={<Link href="/drafts" className="text-xs text-muted hover:underline">All drafts →</Link>}>
           {pending ? (

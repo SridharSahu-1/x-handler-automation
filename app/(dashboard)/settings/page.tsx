@@ -50,7 +50,7 @@ async function Body() {
         </div>
       </Card>
       <Card title="Post mix">
-        <p className="mb-3 text-xs text-muted">Share of daily posts of each kind. The rest are research posts (tips, takes, news, lists…), where the learner picks the format. Telegram: /thread, /trend, /meme and /random make one on demand.</p>
+        <p className="mb-3 text-xs text-muted">For the slots that aren&apos;t the day&apos;s top story or a reel: share of each kind. The rest are research posts (tips, takes, news, lists…), where the learner picks the format. Telegram: /thread, /trend, /meme and /random make one on demand.</p>
         <div className="grid gap-3 sm:grid-cols-4">
           {EXTRA_FORMATS.map((f) => (
             <Field key={f} label={`${f[0].toUpperCase()}${f.slice(1)} (%)`} hint={MIX_HINTS[f]}>
@@ -61,10 +61,11 @@ async function Body() {
       </Card>
       <Card title="Schedule & approval">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Daily slot (HH:mm)" hint="Cron starts at 16:30 IST; pick a slot after that."><input name="slotTime" defaultValue={s.slotTime} className={inputCls} /></Field>
+          <Field label="Fixed posting times" hint="Leave empty and the app picks the best times and keeps learning from your numbers. To fix them: up to 3, e.g. 09:30 13:30 20:30 (07:00 or later)."><input name="fixedSlots" placeholder="automatic" defaultValue={s.fixedSlots.join(" ")} className={inputCls} /></Field>
           <Field label="Timezone"><input name="timezone" defaultValue={s.timezone} className={inputCls} /></Field>
           <Field label="Random jitter (± minutes)" hint="So posts don't land at the exact same minute daily."><input name="jitterMinutes" type="number" defaultValue={s.jitterMinutes} className={inputCls} /></Field>
-          <Field label="Posts per day" hint="Start at 1. The ranker decays repeated posts from the same author."><input name="postsPerDay" type="number" min={1} max={3} defaultValue={s.postsPerDay} className={inputCls} /></Field>
+          <Field label="Posts per day" hint="Used with automatic times. Posts are kept at least 3 hours apart, because the ranker shows a second post from the same author less."><input name="postsPerDay" type="number" min={1} max={3} defaultValue={s.postsPerDay} className={inputCls} /></Field>
+          <Field label="Reels per day" hint="How many of those posts are short vertical videos. They take the evening slot first."><input name="reelsPerDay" type="number" min={0} max={3} defaultValue={s.reelsPerDay} className={inputCls} /></Field>
           <Field label="Manual draft approval timeout (minutes)"><input name="approvalTimeoutMinutes" type="number" defaultValue={s.approvalTimeoutMinutes} className={inputCls} /></Field>
           <Field label="Source link" hint="Whether research posts carry a link to their source. Posts without links get more reach.">
             <select name="linkPlacement" defaultValue={s.linkPlacement} className={inputCls}>
@@ -75,6 +76,9 @@ async function Body() {
           </Field>
           <Field label="Also post to Threads" hint="Copies every post (and thread) to your Threads account through Buffer. Needs Threads connected in Buffer.">
             <span className="flex items-center gap-2 text-sm"><input name="crossPostThreads" type="checkbox" defaultChecked={s.crossPostThreads} /> Cross-post to Threads</span>
+          </Field>
+          <Field label="Also post reels to Instagram" hint="Sends each reel to your Instagram through Buffer. Needs Instagram connected in Buffer.">
+            <span className="flex items-center gap-2 text-sm"><input name="crossPostInstagram" type="checkbox" defaultChecked={s.crossPostInstagram} /> Cross-post reels to Instagram</span>
           </Field>
           <Field label="Personal posts (%)" hint="How often a post may use your own work experience. Your private life is never used."><input name="personalShare" type="number" min={0} max={100} defaultValue={Math.round(s.personalShare * 100)} className={inputCls} /></Field>
           <Field label="Hinglish posts (%)" hint="Share of casual posts (memes, random thoughts, trending takes, opinions, questions) written in Hinglish. Tips, lists, threads and news stay in English. Replies follow the language of the post they answer."><input name="hinglishShare" type="number" min={0} max={100} defaultValue={Math.round(s.hinglishShare * 100)} className={inputCls} /></Field>

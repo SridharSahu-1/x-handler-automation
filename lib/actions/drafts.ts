@@ -2,7 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { resumeHook } from "workflow/api";
 import { FatalError } from "workflow";
 import { db, schema } from "../db";
-import { publish, unpublish, postUrl, crossPostToThreads } from "../publisher";
+import { publish, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
 import { embedText } from "../llm";
 import { fitsTweet } from "../content/length";
 import { log } from "../log";
@@ -35,6 +35,8 @@ export async function decide(draftId: number, decision: Decision): Promise<strin
   if (!d) return "Draft not found.";
   if (!canReviewDraft(d.status)) return `Draft is already ${d.status}.`;
   if (decision.action === "approve" && (await getSettings()).paused) return "Posting is paused. Resume before approving.";
+  const picked = d.variants[d.chosen];
+  if (decision.action === "approve" && picked?.asset?.kind === "reel" && !picked.videoUrl) return "This reel's video didn't render. Tap a 🔁 button to make a new one.";
   if (decision.action === "approve" && decision.variant !== undefined) {
     if (!Number.isInteger(decision.variant) || !d.variants[decision.variant]) return "Variant not found.";
     await db().update(schema.drafts).set({ chosen: decision.variant, editedText: null, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
@@ -100,13 +102,15 @@ export async function publishDraft(draftId: number): Promise<number | null> {
   const v = d.variants[d.chosen];
   const [text, ...thread] = draftParts(d);
   if (!text || ![text, ...thread].every(fitsTweet)) throw new Error("Every post must be non-empty and fit within 280 characters.");
+  // A reel without its video is just a caption with no point.
+  if (v?.asset?.kind === "reel" && !v.videoUrl) throw new Error("This reel's video didn't render. Tap a 🔁 button to make a new one.");
   const [claimed] = await db().update(schema.drafts).set({ status: "posting", updatedAt: new Date() })
     .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
     .returning({ id: schema.drafts.id });
   if (!claimed) return null;
   let result: Awaited<ReturnType<typeof publish>>;
   try {
-    result = await publish({ text, thread, imageUrl: v?.assetUrl ?? null, selfReply: v?.selfReply ?? null });
+    result = await publish({ text, thread, imageUrl: v?.assetUrl ?? null, videoUrl: v?.videoUrl ?? null, selfReply: v?.selfReply ?? null });
   } catch (e) {
     // The provider rejected it, so nothing was posted: safe to allow another attempt.
     await setDraftStatus(draftId, "pending", e instanceof Error ? e.message : String(e));
@@ -130,8 +134,16 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     .returning();
   await setDraftStatus(draftId, "posted");
   // Last, and best effort: the X post is already recorded, so a retry can't repeat it.
-  if ((await getSettings()).crossPostThreads) {
-    const r = await crossPostToThreads({ text, thread, imageUrl: v?.assetUrl ?? null });
+  const { crossPostThreads, crossPostInstagram } = await getSettings();
+  if (crossPostInstagram && v?.videoUrl) {
+    const r = await crossPostToInstagram({ text, videoUrl: v.videoUrl });
+    if (r.status !== "skipped") {
+      const { notify } = await import("../telegram/send");
+      await notify(r.status === "posted" ? `📸 Reel #${post.id} also went to Instagram.` : `⚠️ Reel #${post.id} is on X, but Instagram failed: ${(r.why ?? "").slice(0, 200).replace(/[<>&]/g, "")}`);
+    }
+  }
+  if (crossPostThreads) {
+    const r = await crossPostToThreads({ text, thread, imageUrl: v?.assetUrl ?? null, videoUrl: v?.videoUrl ?? null });
     if (r.status !== "skipped") {
       const { notify } = await import("../telegram/send");
       await notify(r.status === "posted" ? `🧵 Post #${post.id} also went to Threads.` : `⚠️ Post #${post.id} is on X, but Threads failed: ${r.why.slice(0, 200).replace(/[<>&]/g, "")}`);

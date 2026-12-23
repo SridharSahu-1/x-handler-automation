@@ -8,12 +8,15 @@ export { FORMATS, CORE_FORMATS, type Format } from "./formats";
 export type Settings = {
   paused: boolean;
   pillars: string[];
-  slotTime: string; // HH:mm in timezone
+  /** Fixed posting times (HH:mm, your timezone). Empty = the app picks the best times and keeps learning. */
+  fixedSlots: string[];
   timezone: string;
   jitterMinutes: number;
   approvalTimeoutMinutes: number;
   autoPostThreshold: number; // min critic "human" score to auto-post on timeout
   postsPerDay: number;
+  /** How many of the day's posts are reels (short vertical videos). */
+  reelsPerDay: number;
   styleCard: string;
   bannedPhrases: string[];
   llmOrder: ("gemini" | "groq" | "openrouter")[];
@@ -31,6 +34,8 @@ export type Settings = {
   mix: Mix;
   /** Also publish every post to Meta Threads (needs a Threads channel in Buffer). */
   crossPostThreads: boolean;
+  /** Also publish reels to Instagram (needs an Instagram channel in Buffer). Off until you turn it on. */
+  crossPostInstagram: boolean;
   /** Keyword searches the reply radar runs on X (Google syntax: OR, quotes). */
   radarQueries: string[];
   /** Your X handle, learned from your own posts; used to tell your replies from other people's. */
@@ -45,12 +50,13 @@ export const DEFAULT_SETTINGS: Settings = {
     "Dev career and real-world lessons",
     "Dev news takes",
   ],
-  slotTime: "19:30",
+  fixedSlots: [],
   timezone: "Asia/Kolkata",
   jitterMinutes: 12,
   approvalTimeoutMinutes: 180,
   autoPostThreshold: 8,
-  postsPerDay: 1,
+  postsPerDay: 3,
+  reelsPerDay: 1,
   styleCard: "",
   bannedPhrases: [],
   llmOrder: ["gemini", "groq", "openrouter"],
@@ -64,6 +70,7 @@ export const DEFAULT_SETTINGS: Settings = {
   bandit: {},
   mix: DEFAULT_MIX,
   crossPostThreads: true,
+  crossPostInstagram: false,
   radarQueries: [
     "AI coding agents", "TypeScript OR React OR Next.js", "\"software engineer\" India", "\"build in public\" India",
     "developersIndia OR \"indian developers\"", "\"frontend developer\" OR \"backend developer\" India", "leetcode OR DSA OR placement",

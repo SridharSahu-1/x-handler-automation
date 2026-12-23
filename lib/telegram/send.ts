@@ -58,7 +58,7 @@ export function draftCaption(d: typeof drafts.$inferSelect, extra?: string) {
     "",
     ...thread.map((t, i) => `<b>${i + 2}/${thread.length + 1}</b> ${esc(t)}\n`),
     v?.selfReply ? `↳ <i>self-reply:</i> ${esc(v.selfReply)}\n` : "",
-    `<code>${[text, ...thread].map((t) => tweetLength(t)).join(" · ")}/280</code>${s ? ` · human ${s.human}${s.originality != null ? ` · original ${s.originality}` : ""}${s.professional != null ? ` · credible ${s.professional}` : ""}${s.smug != null ? ` · smug ${s.smug}` : ""}${s.humor ? ` · funny ${s.humor}` : ""} · value ${s.value} · specific ${s.specificity} · risk ${s.reportRisk}` : ""}${d.editedText ? " · ✏️ edited" : ""}`,
+    `<code>${[text, ...thread].map((t) => tweetLength(t)).join(" · ")}/280</code>${s ? ` · human ${s.human}${s.originality != null ? ` · original ${s.originality}` : ""}${s.professional != null ? ` · credible ${s.professional}` : ""}${s.smug != null ? ` · smug ${s.smug}` : ""}${s.humor ? ` · funny ${s.humor}` : ""}${s.fresh != null ? ` · fresh ${s.fresh}` : ""} · value ${s.value} · specific ${s.specificity} · risk ${s.reportRisk}` : ""}${d.editedText ? " · ✏️ edited" : ""}`,
     v?.problems?.length ? `⚠️ ${esc(v.problems.join("; "))}` : "",
     d.sources.length ? `\nSources: ${d.sources.slice(0, 3).map((x, i) => `<a href="${esc(x.url)}">[${i + 1}]</a>`).join(" ")}` : "",
     d.scheduledFor ? `🕒 Slot: ${d.scheduledFor.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })} IST` : "",
@@ -74,6 +74,13 @@ export async function sendDraftCard(d: typeof drafts.$inferSelect, extra?: strin
   const caption = draftCaption(d, extra);
   const reply_markup = draftKeyboard(d);
   try {
+    if (v?.videoUrl) {
+      const m = await tg().sendVideo(ownerChatId(), new InputFile(new URL(v.videoUrl), "reel.mp4"), {
+        caption: photoCaption(d, caption), parse_mode: "HTML", reply_markup, width: 720, height: 1280, supports_streaming: true,
+      });
+      if (caption.length > 1024) await notify(caption, reply_markup);
+      return m.message_id;
+    }
     if (v?.assetUrl) {
       const m = await tg().sendPhoto(ownerChatId(), new InputFile(new URL(v.assetUrl)), {
         caption: photoCaption(d, caption), parse_mode: "HTML", reply_markup,
@@ -85,7 +92,7 @@ export async function sendDraftCard(d: typeof drafts.$inferSelect, extra?: strin
     return m.message_id;
   } catch (e) {
     console.error("telegram draft card failed", e);
-    return notify(`${caption}\n\n⚠️ Image preview unavailable. Open the dashboard to view the image.`, reply_markup);
+    return notify(`${caption}\n\n⚠️ Preview unavailable. Open the dashboard to view it.`, reply_markup);
   }
 }
 
@@ -98,10 +105,12 @@ function photoCaption(d: typeof drafts.$inferSelect, caption: string) {
 export async function refreshDraftCard(ctx: Context, d: typeof drafts.$inferSelect) {
   const caption = draftCaption(d);
   const opts = { parse_mode: "HTML" as const, reply_markup: draftKeyboard(d) };
-  const image = d.variants[d.chosen]?.assetUrl;
+  const { assetUrl: image, videoUrl: video } = d.variants[d.chosen] ?? {};
   const message = ctx.callbackQuery?.message;
   try {
-    if (image) {
+    if (video) {
+      await ctx.editMessageCaption({ caption: photoCaption(d, caption), ...opts });
+    } else if (image) {
       await ctx.editMessageMedia({ type: "photo", media: new InputFile(new URL(image)), caption: photoCaption(d, caption), parse_mode: "HTML" }, { reply_markup: opts.reply_markup });
       if (caption.length > 1024) await notify(caption, opts.reply_markup);
     } else if (message && "photo" in message && message.photo) {

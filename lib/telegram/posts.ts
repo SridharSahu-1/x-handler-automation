@@ -42,7 +42,7 @@ async function handoffPost(p: typeof schema.posts.$inferSelect) {
   const kb = new InlineKeyboard().url("✍️ Open X with this text", composeIntentUrl(p.text)).row().text("✅ Posted it", `mp:${p.id}`).text("⏭ Not posting", `np:${p.id}`);
   if (v?.assetUrl && optionalEnv("TELEGRAM_BOT_TOKEN")) {
     // Sent as a file so Telegram doesn't recompress it: long-press → save, then attach in X.
-    await tg().sendDocument(ownerChatId(), new InputFile(new URL(v.assetUrl), "post.png"), { caption: "🖼 Image for the post: save it and attach it in X." }).catch(async (error) => {
+    await tg().sendDocument(ownerChatId(), new InputFile(new URL(v.videoUrl ?? v.assetUrl), v.videoUrl ? "reel.mp4" : "post.png"), { caption: `${v.videoUrl ? "🎬 Video" : "🖼 Image"} for the post: save it and attach it in X.` }).catch(async (error) => {
       console.error("telegram post image failed", error);
       await notify(`⚠️ Image delivery for post #${p.id} failed. Download it from the dashboard before posting.`);
     });
