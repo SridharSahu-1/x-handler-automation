@@ -60,6 +60,7 @@ export function draftCaption(d: typeof drafts.$inferSelect, extra?: string) {
     v?.selfReply ? `↳ <i>self-reply:</i> ${esc(v.selfReply)}\n` : "",
     `<code>${[text, ...thread].map((t) => tweetLength(t)).join(" · ")}/280</code>${s ? ` · human ${s.human}${s.originality != null ? ` · original ${s.originality}` : ""}${s.professional != null ? ` · credible ${s.professional}` : ""}${s.smug != null ? ` · smug ${s.smug}` : ""}${s.humor ? ` · funny ${s.humor}` : ""}${s.fresh != null ? ` · fresh ${s.fresh}` : ""} · value ${s.value} · specific ${s.specificity} · risk ${s.reportRisk}` : ""}${d.editedText ? " · ✏️ edited" : ""}`,
     v?.problems?.length ? `⚠️ ${esc(v.problems.join("; "))}` : "",
+    v?.voiceless ? "🔇 Music only: no voice was available this time." : "",
     d.sources.length ? `\nSources: ${d.sources.slice(0, 3).map((x, i) => `<a href="${esc(x.url)}">[${i + 1}]</a>`).join(" ")}` : "",
     d.scheduledFor ? `🕒 Slot: ${d.scheduledFor.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" })} IST` : "",
     extra ?? "",

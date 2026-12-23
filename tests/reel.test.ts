@@ -1,17 +1,35 @@
 import { describe, it, expect } from "vitest";
-import { firstEmoji, reelProblems, timeline, BEAT } from "@/lib/video/script";
-import { soundtrack } from "@/lib/video/audio";
+import { pickIcon, reelProblems, spokenLines, stat, timeline, BEAT, VOICE_LEAD } from "@/lib/video/script";
+import { soundtrack, voiceTrack } from "@/lib/video/audio";
+import { readWav, splitLines } from "@/lib/video/voice";
 import { beatFrame, flight } from "@/lib/video/astra-motion.mjs";
 import { assetText, cheapProblems } from "@/lib/content/gates";
 import { bufferPostInput, bufferThreadsInput } from "@/lib/publisher/buffer";
 import { toVariant } from "@/lib/content/draft";
 import type { ReelSpec } from "@/lib/db/schema";
 
-const reel: ReelSpec = {
-  kind: "reel", style: "skit", hook: "Mummy hears about UPI charges", hookEmoji: "😱",
-  scenes: [{ label: "Mummy", emoji: "👩", text: "Chai pe bhi charge?" }, { label: "Me", emoji: "🧑‍💻", text: "Sirf merchants ke liye" }],
-  end: "Aur hum wapas toffee pe", endEmoji: "🍬",
-};
+const reel = {
+  kind: "reel", style: "skit", hook: "Mummy hears about UPI charges", hookIcon: "wallet", narrator: "male",
+  scenes: [
+    { label: "Mummy", icon: "coffee", text: "Chai pe bhi charge?", voice: "female", mood: "shocked" },
+    { label: "Me", icon: "receipt", text: "Sirf merchants ke liye", voice: "male", mood: "patient" },
+  ],
+  end: "Aur hum wapas toffee pe", endIcon: "coins", endVoice: "male", endMood: "defeated",
+} satisfies ReelSpec;
+
+/** A recording: a tone for each line, with pauses inside and between lines. */
+function recording(lines: number[], opts: { between: number; inside?: number }) {
+  const rate = 8000;
+  const out: number[] = Array(rate / 5).fill(0);
+  const tone = (s: number) => { for (let i = 0; i < s * rate; i++) out.push(0.5 * Math.sin(i * 0.4)); };
+  const rest = (s: number) => { for (let i = 0; i < s * rate; i++) out.push(0); };
+  lines.forEach((s, i) => {
+    if (i) rest(opts.between);
+    if (opts.inside) { tone(s / 2); rest(opts.inside); tone(s / 2); } else tone(s);
+  });
+  rest(0.3);
+  return { rate, pcm: Float32Array.from(out) };
+}
 
 describe("reel script", () => {
   it("puts every scene on a beat, back to back", () => {
@@ -25,13 +43,29 @@ describe("reel script", () => {
   it("rejects scripts that won't fit the screen or the attention span", () => {
     expect(reelProblems(reel)).toEqual([]);
     expect(reelProblems({ ...reel, hook: "x".repeat(80) }).join()).toContain("hook too long");
-    const long = { text: "word ".repeat(17).trim(), emoji: "👩" };
+    const long = { text: "word ".repeat(17).trim(), icon: "clock", voice: "female" as const };
     expect(reelProblems({ ...reel, scenes: Array(5).fill(long) }).join()).toContain("reel too long");
   });
-  it("keeps one whole emoji, including joined ones", () => {
-    expect(firstEmoji("🧑‍💻🔥", "x")).toBe("🧑‍💻");
-    expect(firstEmoji("🇮🇳", "x")).toBe("🇮🇳");
-    expect(firstEmoji("laptop", "💬")).toBe("💬");
+  it("maps near-miss icon names onto the set", () => {
+    expect(pickIcon("Wallet", "x")).toBe("wallet");
+    expect(pickIcon("chart line up", "x")).toBe("chart-line-up");
+    expect(pickIcon("phone-call", "x")).toBe("phone");
+    expect(pickIcon("zzz", "sparkle")).toBe("sparkle");
+  });
+  it("finds the amount worth showing big, and ignores plain numbers", () => {
+    expect(stat("Above ₹2,000 you pay")).toMatchObject({ before: "₹", value: 2000, after: "" });
+    expect(stat("a $1.5 billion deal")).toMatchObject({ before: "$", value: 1.5, decimals: 1, after: "billion" });
+    expect(stat("40% of jobs")).toMatchObject({ value: 40, after: "%" });
+    expect(stat("Version 5 is out in 2026")).toBeNull();
+  });
+  it("holds each scene for as long as its line is spoken", () => {
+    const { stations } = timeline(reel, [1.2, 4.1, 0.4, 2]);
+    stations.forEach((s, i) => {
+      expect(s.start / BEAT).toBe(Math.round(s.start / BEAT));
+      expect(s.say.start).toBeCloseTo(s.start + VOICE_LEAD);
+      expect(s.end).toBeGreaterThan(s.say.end);
+      if (i) expect(s.start).toBe(stations[i - 1].end);
+    });
   });
   it("makes a soundtrack exactly as long as the picture", () => {
     const { stations, seconds } = timeline(reel);
@@ -40,6 +74,30 @@ describe("reel script", () => {
   it("vendored astra helpers behave as documented", () => {
     expect(beatFrame(12, 120, 60, 0.2)).toBe(372);
     expect(flight(1, [0, 0, 0], [2, 0, -1])).toEqual([2, 0, -1]);
+  });
+});
+
+describe("reel voice", () => {
+  const texts = ["a".repeat(20), "b".repeat(40), "c".repeat(10)];
+  it("cuts one recording into its lines, not at pauses inside a line", () => {
+    const { rate, pcm } = recording([1.5, 3, 0.8], { between: 0.5, inside: 0.15 });
+    const cut = splitLines(pcm, rate, texts)!;
+    expect(cut.map((c) => c.length / rate).map((s) => Math.round(s * 10) / 10)).toEqual([1.7, 3.2, 1]);
+  });
+  it("refuses audio that can't be this script", () => {
+    const { rate, pcm } = recording([0.2], { between: 0 });
+    expect(splitLines(pcm, rate, texts)).toBeNull();
+    const one = recording([5], { between: 0 });
+    expect(splitLines(one.pcm, one.rate, texts)).toBeNull();
+  });
+  it("reads WAVs, including streamed ones with a placeholder size", () => {
+    const { stations, seconds } = timeline(reel);
+    const wav = voiceTrack(stations, seconds, { rate: 24_000, lines: spokenLines(reel).map(() => new Float32Array(2400).fill(0.5)) });
+    new DataView(wav.buffer).setUint32(40, 0xffffffff, true);
+    const { rate, pcm } = readWav(wav);
+    expect([rate, pcm.length]).toEqual([24_000, seconds * 24_000]);
+    expect(pcm[Math.round((stations[1].say.start + 0.05) * rate)]).toBeCloseTo(0.49, 1);
+    expect(() => readWav(new Uint8Array(100))).toThrow(/WAV/);
   });
 });
 

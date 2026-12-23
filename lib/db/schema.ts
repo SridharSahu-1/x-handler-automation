@@ -22,18 +22,27 @@ export type Variant = {
   assetUrl?: string | null;
   /** The rendered reel (MP4); assetUrl is then its poster image. */
   videoUrl?: string | null;
+  /** True when no voice model was available, so the reel has music only. */
+  voiceless?: boolean;
   scores?: GateScores;
   problems?: string[];
 };
+/** Who speaks a line of a reel. Two voices per reel: that's what one free voice request can hold. */
+export type ReelVoice = "female" | "male";
 /** A short vertical video. skit: characters talking · explainer: a story in a few points. */
 export type ReelSpec = {
   kind: "reel";
   style: "skit" | "explainer";
   hook: string;
-  hookEmoji: string;
-  scenes: { label?: string; emoji: string; text: string }[];
+  /** Icon names come from lib/video/icons.ts. */
+  hookIcon: string;
+  /** Reads the hook. */
+  narrator: ReelVoice;
+  scenes: { label?: string; icon: string; text: string; voice: ReelVoice; mood?: string }[];
   end: string;
-  endEmoji: string;
+  endIcon: string;
+  endVoice: ReelVoice;
+  endMood?: string;
 };
 export type AssetSpec = ImageSpec | ReelSpec;
 export type ImageSpec =

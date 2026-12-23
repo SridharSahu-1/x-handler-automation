@@ -46,15 +46,20 @@ times** show what it has learned. `/slot 09:30 13:30 20:30` fixes the times, `/s
 
 ## Reels
 
-`/reel [topic]`, or the reel slot. The writer scripts a **skit** (characters talking, with a twist) or an **explainer**
-(a story in 3-4 scenes); the best script that passes the gates is rendered to a 9:16 MP4 with an original synthesised
-soundtrack (no copyright claims). It posts to X and Threads, and to Instagram when you connect it in Buffer and switch
-it on in Settings.
+`/reel [topic]`, or the reel slot. The writer scripts a **skit** (two people talking, with a twist) or an **explainer**
+(a story in 3-4 scenes); the best script that passes the gates is rendered to a 9:16 MP4: motion graphics with captions
+that light up word by word, amounts that count up, and a waveform driven by the voice. It posts to X and Threads, and to
+Instagram when you connect it in Buffer and switch it on in Settings.
 
-The motion follows [astra-animation](https://github.com/systoai-design/astra-animation) (MIT): one continuous camera, one
+**Voice:** every line is spoken by Gemini's text-to-speech (one female and one male voice, with acting directions from the
+script), using the Gemini key you already have. A reel is a single request, because the free tier allows only a few a day;
+when both models are used up the reel has music only and the Telegram card says so. `GEMINI_TTS_MODEL` changes the models.
+The music is synthesised by the app, so there are no copyright claims.
+
+The motion follows [astra-animation](https://github.com/systoai-design/astra-animation) (MIT): one
 thing to follow into every scene, landings on the beat. That project is a guide for coding agents plus motion helpers,
 not a video generator, so its helpers are vendored in `lib/video/astra-motion.mjs` and the renderer is this app's own.
-Emoji graphics: [Twemoji](https://github.com/jdecked/twemoji), CC-BY 4.0. `ffmpeg-static` (GPL) encodes the video.
+Icons: [Phosphor](https://phosphoricons.com), MIT. `ffmpeg-static` (GPL) encodes the video.
 
 ### What the ranker rewards (production weights from `home-mixer/params/param.rs`)
 | Signal | Weight | | Signal | Weight |

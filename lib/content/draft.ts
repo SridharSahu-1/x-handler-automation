@@ -3,7 +3,7 @@ import { llmObject } from "../llm";
 import { WRITER_SYSTEM, FORMAT_GUIDES, PERSONAL_NOTE, SHAPE_NOTES, DESI_BRIEF, HINGLISH_NOTE } from "./prompts";
 import type { Format } from "../settings";
 import type { Variant, AssetSpec } from "../db/schema";
-import { firstEmoji } from "../video/script";
+import { ICON_NAMES, pickIcon } from "../video/script";
 
 // Strict JSON modes (Groq, Gemini) need every key required, closed objects and no tuples, so optional
 // fields are nullable and table rows are objects; toVariant() maps them back to AssetSpec.
@@ -33,10 +33,13 @@ const assetSchema = z.union([
     kind: z.literal("reel"),
     style: z.enum(["skit", "explainer"]),
     hook: z.string().describe("first caption on screen, max 55 chars"),
-    hookEmoji: z.string().describe("one emoji"),
-    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), emoji: z.string().describe("one emoji"), text: z.string() })).describe("3 to 5 scenes"),
+    hookIcon: z.string().describe(`one icon name from this list, for every icon field: ${ICON_NAMES.join(", ")}`),
+    narrator: z.enum(["female", "male"]).describe("voice that reads the hook"),
+    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'") })).describe("3 to 5 scenes"),
     end: z.string().describe("the twist or takeaway, max 65 chars"),
-    endEmoji: z.string().describe("one emoji"),
+    endIcon: z.string().describe("icon name"),
+    endVoice: z.enum(["female", "male"]),
+    endMood: z.string().describe("how the ending is said, 2-6 words"),
   }),
   z.null(), // inside the union: .nullable() would nest anyOf, which Groq rejects
 ]);
@@ -56,8 +59,8 @@ function toAsset(a: RawVariant["asset"]): AssetSpec | null {
   if (a.kind === "headline") return a.points.length ? { kind: "headline", kicker: a.kicker, title: a.title, points: a.points.slice(0, 3) } : null;
   if (a.kind === "list") return a.items.length >= 3 ? { kind: "list", title: a.title, items: a.items.slice(0, 8) } : null;
   if (a.kind === "reel") {
-    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 5).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), emoji: firstEmoji(x.emoji, "💬"), text: decode(x.text).trim() }));
-    return { kind: "reel", style: a.style, hook: decode(a.hook).trim(), hookEmoji: firstEmoji(a.hookEmoji, "👀"), scenes, end: decode(a.end).trim(), endEmoji: firstEmoji(a.endEmoji, "😂") };
+    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 5).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), icon: pickIcon(x.icon, "chat-circle-dots"), text: decode(x.text).trim(), voice: x.voice, mood: x.mood.trim().slice(0, 80) }));
+    return { kind: "reel", style: a.style, hook: decode(a.hook).trim(), hookIcon: pickIcon(a.hookIcon, "sparkle"), narrator: a.narrator, scenes, end: decode(a.end).trim(), endIcon: pickIcon(a.endIcon, "smiley-wink"), endVoice: a.endVoice, endMood: a.endMood.trim().slice(0, 80) };
   }
   if (a.kind === "meme") {
     const panels = a.panels.filter((p) => p.text.trim()).slice(0, a.layout === "dialogue" ? 5 : 2).map((p) => ({ label: decode(p.label).trim(), text: decode(p.text).trim() }));

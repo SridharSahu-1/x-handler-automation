@@ -335,10 +335,13 @@ export async function finishDraft(draftId: number) {
     if (v.asset.kind === "reel") {
       try {
         const { renderReel } = await import("../video/render");
-        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle });
+        const { speak } = await import("../video/voice");
+        const voice = await speak(v.asset);
+        v.voiceless = !voice;
+        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice });
         v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
         v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
-        await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB`);
+        await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${voice ? "with voice" : "music only"}`);
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         await log("video", `reel render failed: ${why}`, { level: "error" });
