@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   // ffmpeg-static finds its binary next to its own files, so it must stay a real package.
   serverExternalPackages: ["@electric-sql/pglite", "typescript", "ffmpeg-static", "@resvg/resvg-js"],
   partialPrefetching: true,
+  experimental: { agentUpgrade: "security" },
   turbopack: {
     rules: {
       "*.css": {
