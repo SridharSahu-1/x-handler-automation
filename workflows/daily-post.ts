@@ -6,7 +6,8 @@ import {
   isPausedStep,
   timingStep,
   planStep,
-  startDraftStep,
+  researchDraftStep,
+  writeDraftStep,
   reviewVariantStep,
   finishDraftStep,
   failDraftStep,
@@ -27,10 +28,11 @@ import {
 type Timeout = { action: "timeout" };
 type Kind = "daily" | "manual" | "intro";
 
-/** Research+write, then each variant's review, then images: one step each so none hits the step time limit. */
+/** Research, writing, then each variant's review, then images: one step each so none hits the step time limit. */
 async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind) {
-  const { draftId, count } = await startDraftStep(plan, kind);
+  const draftId = await researchDraftStep(plan, kind);
   try {
+    const count = await writeDraftStep(draftId);
     for (let i = 0; i < count; i++) await reviewVariantStep(draftId, i);
     return await finishDraftStep(draftId);
   } catch (e) {

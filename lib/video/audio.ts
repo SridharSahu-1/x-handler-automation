@@ -21,12 +21,28 @@ export function soundtrack(stations: Station[], seconds: number, seed: number): 
     for (let i = Math.max(0, -from); i < count; i++) mix[from + i] += fn(i / RATE);
   };
   const TAU = 2 * Math.PI;
+  // The same few notes repeat all through the track: each is synthesised once.
+  const notes = new Map<string, Float32Array>();
+  const note = (key: string, len: number, fn: (t: number) => number) => {
+    let buf = notes.get(key);
+    if (!buf) {
+      buf = new Float32Array(Math.round(len * RATE));
+      for (let i = 0; i < buf.length; i++) buf[i] = fn(i / RATE);
+      notes.set(key, buf);
+    }
+    return buf;
+  };
+  const lay = (at: number, buf: Float32Array, gain: number) => {
+    const from = Math.round(at * RATE);
+    for (let i = 0; i < buf.length && from + i < n; i++) mix[from + i] += buf[i] * gain;
+  };
   const pad = (at: number, len: number, hz: number, gain: number) =>
-    add(at, len, (t) => gain * Math.min(1, t / 0.5) * Math.min(1, (len - t) / 0.5) * (Math.sin(TAU * hz * t) + Math.sin(TAU * hz * 1.004 * t) + 0.25 * Math.sin(TAU * hz * 2 * t)));
+    lay(at, note(`pad ${hz} ${len}`, len, (t) => Math.min(1, t / 0.5) * Math.min(1, (len - t) / 0.5) * (Math.sin(TAU * hz * t) + Math.sin(TAU * hz * 1.004 * t) + 0.25 * Math.sin(TAU * hz * 2 * t))), gain);
   const pluck = (at: number, hz: number, gain: number) => {
+    const buf = note(`pluck ${hz}`, 0.9, (t) => Math.min(1, t * 400) * Math.exp(-t * 6) * (Math.sin(TAU * hz * t) + 0.35 * Math.exp(-t * 10) * Math.sin(TAU * hz * 3 * t)));
     // Two echoes, each softer: space without a reverb.
     for (const [delay, g] of [[0, 1], [BEAT * 0.75, 0.35], [BEAT * 1.5, 0.14]]) {
-      add(at + delay, 0.9, (t) => gain * g * Math.min(1, t * 400) * Math.exp(-t * 6) * (Math.sin(TAU * hz * t) + 0.35 * Math.exp(-t * 10) * Math.sin(TAU * hz * 3 * t)));
+      lay(at + delay, buf, gain * g);
     }
   };
 

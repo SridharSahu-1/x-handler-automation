@@ -29,6 +29,8 @@ export type Variant = {
 };
 /** Who speaks a line of a reel. Two voices per reel: that's what one free voice request can hold. */
 export type ReelVoice = "female" | "male";
+/** What a scene shows while its line is spoken. `items` are the few words that appear inside it. */
+export type ReelShow = { type: "icon" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral" };
 /** A short vertical video. skit: characters talking · explainer: a story in a few points. */
 export type ReelSpec = {
   kind: "reel";
@@ -38,7 +40,7 @@ export type ReelSpec = {
   hookIcon: string;
   /** Reads the hook. */
   narrator: ReelVoice;
-  scenes: { label?: string; icon: string; text: string; voice: ReelVoice; mood?: string }[];
+  scenes: { label?: string; icon: string; text: string; voice: ReelVoice; mood?: string; show?: ReelShow }[];
   end: string;
   endIcon: string;
   endVoice: ReelVoice;

@@ -47,8 +47,9 @@ times** show what it has learned. `/slot 09:30 13:30 20:30` fixes the times, `/s
 ## Reels
 
 `/reel [topic]`, or the reel slot. The writer scripts a **skit** (two people talking, with a twist) or an **explainer**
-(a story in 3-4 scenes); the best script that passes the gates is rendered to a 9:16 MP4: motion graphics with captions
-that light up word by word, amounts that count up, and a waveform driven by the voice. It posts to X and Threads, and to
+(a story in 3-4 scenes); the best script that passes the gates is rendered to a 9:16 MP4: big captions a few
+words at a time, lit as they're said. Skits play between two speaker cards; explainers act each line out (an app window,
+phone alerts, then-and-now, a rising or falling line, amounts that count up). It posts to X and Threads, and to
 Instagram when you connect it in Buffer and switch it on in Settings.
 
 **Voice:** every line is spoken by Gemini's text-to-speech (one female and one male voice, with acting directions from the

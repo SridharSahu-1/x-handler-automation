@@ -191,8 +191,8 @@ async function draftContext(d: { id: number; sources: SourceRef[]; format: strin
   return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: await nowNote(), hinglish: usesHinglish(d.id, format, s.hinglishShare) };
 }
 
-/** Stage 1: research + 3 unreviewed variants. Returns the draft id and how many variants to review. */
-export async function startDraft(plan: TopicPlan, kind: "daily" | "manual" | "intro" = "daily") {
+/** Stage 1: opens the draft and gathers its sources. Returns the draft id. */
+export async function researchDraft(plan: TopicPlan, kind: "daily" | "manual" | "intro" = "daily") {
   // Drafts whose run died mid-way never reach a failed state on their own.
   await db()
     .update(schema.drafts)
@@ -205,7 +205,6 @@ export async function startDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
     .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal })
     .returning();
   try {
-    const voice = await writerContext(personal);
     // Random thoughts need no research; trends always do, even when their link is an X search page.
     // The intro is about the author, from their own notes: nothing to search for.
     const research = kind !== "intro" && plan.format !== "random" && (plan.research ?? (plan.trendId !== null || !!plan.url));
@@ -213,14 +212,23 @@ export async function startDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
     const pack = research ? await buildSourcePack({ title: plan.topic, url: plan.url }, { days: plan.format === "trending" || plan.format === "meme" || plan.format === "reel" ? 2 : 7 }) : [];
     // Bodies are kept (already trimmed by buildSourcePack) so later stages can fact-check without re-fetching.
     const sources: SourceRef[] = pack.map(({ title, url, excerpt, body }) => ({ title, url, excerpt, body }));
-    const recentTexts = (await db().select({ text: schema.posts.text }).from(schema.posts).orderBy(desc(schema.posts.id)).limit(10)).map((r) => r.text);
-    const variants = await writeVariants({ voice, pillar: plan.pillar, format: plan.format, topic: plan.topic, sourcesText: sourcesToText(sources), avoid: recentTexts, personal, now: await nowNote(), hinglish: usesHinglish(draft.id, plan.format, (await getSettings()).hinglishShare) });
-    await db().update(schema.drafts).set({ variants, sources, updatedAt: new Date() }).where(eq(schema.drafts.id, draft.id));
-    return { draftId: draft.id, count: variants.length };
+    await db().update(schema.drafts).set({ sources, updatedAt: new Date() }).where(eq(schema.drafts.id, draft.id));
+    return draft.id;
   } catch (e) {
     await failDraft(draft.id, e);
     throw e;
   }
+}
+
+/** Stage 2: writes the unreviewed variants from the saved sources, so a retry never repeats the research. The caller marks the draft failed once retries run out. */
+export async function writeDraft(draftId: number): Promise<number> {
+  const d = await loadDraft(draftId);
+  if (d.variants.length) return d.variants.length; // already written (step replay)
+  const ctx = await draftContext(d);
+  const avoid = (await db().select({ text: schema.posts.text }).from(schema.posts).orderBy(desc(schema.posts.id)).limit(10)).map((r) => r.text);
+  const variants = await writeVariants({ ...ctx, pillar: d.pillar ?? "", topic: d.topic ?? "", avoid });
+  await db().update(schema.drafts).set({ variants, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
+  return variants.length;
 }
 
 const BULLET = /^\s*(?:[-→•*]|->)\s/;
@@ -241,7 +249,7 @@ export function fitToLength(text: string): string {
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** Stage 2 (once per variant): quality gates with up to 2 rewrites, then the novelty check. */
+/** Stage 3 (once per variant): quality gates with up to 2 rewrites, then the novelty check. */
 export async function reviewVariant(draftId: number, index: number) {
   const d = await loadDraft(draftId);
   let v = d.variants[index];
@@ -311,7 +319,7 @@ export function withSourceLink(v: Variant, url: string | undefined, placement: "
   return { ...v, selfReply: v.selfReply ? `${v.selfReply}\n\n${url}` : url };
 }
 
-/** Stage 3: best variant first, source link, images, hand over for approval. */
+/** Stage 4: best variant first, source link, images, hand over for approval. */
 export async function finishDraft(draftId: number) {
   const d = await loadDraft(draftId);
   const s = await getSettings();
@@ -372,8 +380,9 @@ export async function failDraft(draftId: number, e: unknown) {
 
 /** All stages in one go, for callers outside a workflow (scripts, tests). */
 export async function buildDraft(plan: TopicPlan, kind: "daily" | "manual" | "intro" = "daily"): Promise<number> {
-  const { draftId, count } = await startDraft(plan, kind);
+  const draftId = await researchDraft(plan, kind);
   try {
+    const count = await writeDraft(draftId);
     for (let i = 0; i < count; i++) await reviewVariant(draftId, i);
     return await finishDraft(draftId);
   } catch (e) {

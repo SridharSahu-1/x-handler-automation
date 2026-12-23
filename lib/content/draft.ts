@@ -2,7 +2,7 @@ import { z } from "zod";
 import { llmObject } from "../llm";
 import { WRITER_SYSTEM, FORMAT_GUIDES, PERSONAL_NOTE, SHAPE_NOTES, DESI_BRIEF, HINGLISH_NOTE } from "./prompts";
 import type { Format } from "../settings";
-import type { Variant, AssetSpec } from "../db/schema";
+import type { Variant, AssetSpec, ReelShow } from "../db/schema";
 import { ICON_NAMES, pickIcon } from "../video/script";
 
 // Strict JSON modes (Groq, Gemini) need every key required, closed objects and no tuples, so optional
@@ -35,7 +35,7 @@ const assetSchema = z.union([
     hook: z.string().describe("first caption on screen, max 55 chars"),
     hookIcon: z.string().describe(`one icon name from this list, for every icon field: ${ICON_NAMES.join(", ")}`),
     narrator: z.enum(["female", "male"]).describe("voice that reads the hook"),
-    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'") })).describe("3 to 5 scenes"),
+    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'"), show: z.strictObject({ type: z.enum(["icon", "terminal", "alerts", "versus", "chart-up", "chart-down"]), items: z.array(z.string()).describe("0-3 short on-screen texts, max 22 chars each; [] for icon"), tone: z.enum(["good", "bad", "neutral"]) }) })).describe("3 to 5 scenes"),
     end: z.string().describe("the twist or takeaway, max 65 chars"),
     endIcon: z.string().describe("icon name"),
     endVoice: z.enum(["female", "male"]),
@@ -53,13 +53,21 @@ const variantSchema = z.object({
 
 type RawVariant = z.infer<typeof variantSchema>;
 
+/** Falls back to the plain icon when a picture lacks the words it needs. */
+function toShow(show: ReelShow | undefined): { show?: ReelShow } {
+  if (!show || show.type === "icon") return {};
+  const items = show.items.map((t) => decode(t).trim()).filter(Boolean).slice(0, 3);
+  const needs = { terminal: 1, alerts: 1, versus: 2, "chart-up": 0, "chart-down": 0 }[show.type];
+  return items.length < needs ? {} : { show: { type: show.type, items, tone: show.tone } };
+}
+
 function toAsset(a: RawVariant["asset"]): AssetSpec | null {
   if (!a) return null;
   if (a.kind === "code") return { kind: "code", language: a.language, code: a.code, ...(a.title ? { title: a.title } : {}) };
   if (a.kind === "headline") return a.points.length ? { kind: "headline", kicker: a.kicker, title: a.title, points: a.points.slice(0, 3) } : null;
   if (a.kind === "list") return a.items.length >= 3 ? { kind: "list", title: a.title, items: a.items.slice(0, 8) } : null;
   if (a.kind === "reel") {
-    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 5).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), icon: pickIcon(x.icon, "chat-circle-dots"), text: decode(x.text).trim(), voice: x.voice, mood: x.mood.trim().slice(0, 80) }));
+    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 5).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), icon: pickIcon(x.icon, "chat-circle-dots"), text: decode(x.text).trim(), voice: x.voice, mood: x.mood.trim().slice(0, 80), ...toShow(x.show) }));
     return { kind: "reel", style: a.style, hook: decode(a.hook).trim(), hookIcon: pickIcon(a.hookIcon, "sparkle"), narrator: a.narrator, scenes, end: decode(a.end).trim(), endIcon: pickIcon(a.endIcon, "smiley-wink"), endVoice: a.endVoice, endMood: a.endMood.trim().slice(0, 80) };
   }
   if (a.kind === "meme") {
@@ -110,7 +118,8 @@ export async function writeVariants(input: {
   now?: string;
 }): Promise<Variant[]> {
   // Threads are 4-7 posts each: two variants keep the output inside free-tier token budgets.
-  const n = input.format === "thread" ? 2 : 3;
+  // Reels too: only one gets rendered, and so a third script would mostly burn free quota.
+  const n = input.format === "thread" || input.format === "reel" ? 2 : 3;
   const { variants } = await llmObject({
     schema: variantsSchema,
     system: writerSystem(input.hinglish),

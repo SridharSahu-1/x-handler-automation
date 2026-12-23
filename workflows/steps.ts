@@ -3,10 +3,10 @@ import { InlineKeyboard } from "grammy";
 import { db, schema } from "@/lib/db";
 import { getSettings } from "@/lib/settings";
 import type { Format } from "@/lib/formats";
-import { RetryableError } from "workflow";
+import { getStepMetadata, RetryableError } from "workflow";
 import { start } from "workflow/api";
-import { planTopic, startDraft, reviewVariant, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
-import { cooldownFor } from "@/lib/llm";
+import { planTopic, researchDraft, writeDraft, reviewVariant, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
+import { retryDelay } from "@/lib/llm";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
 import { sendDraftCard, notify } from "@/lib/telegram/send";
 import { publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publisher";
@@ -73,17 +73,23 @@ async function waitOutLimits<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    const pause = cooldownFor(msg);
-    if (pause) throw new RetryableError(msg, { retryAfter: Math.min(pause, 5 * 60_000) });
+    const pause = retryDelay(msg, getStepMetadata().attempt);
+    if (pause) throw new RetryableError(msg, { retryAfter: pause });
     throw e;
   }
 }
 
-export async function startDraftStep(plan: TopicPlan, kind: "daily" | "manual" | "intro") {
+export async function researchDraftStep(plan: TopicPlan, kind: "daily" | "manual" | "intro") {
   "use step";
-  return waitOutLimits(() => startDraft(plan, kind));
+  return waitOutLimits(() => researchDraft(plan, kind));
 }
-startDraftStep.maxRetries = 4;
+researchDraftStep.maxRetries = 4;
+
+export async function writeDraftStep(draftId: number) {
+  "use step";
+  return waitOutLimits(() => writeDraft(draftId));
+}
+writeDraftStep.maxRetries = 4;
 
 export async function reviewVariantStep(draftId: number, index: number) {
   "use step";

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { pickIcon, reelProblems, spokenLines, stat, timeline, BEAT, VOICE_LEAD } from "@/lib/video/script";
+import { captionChunks, pickIcon, reelProblems, spokenLines, stat, timeline, wordCues, BEAT, VOICE_LEAD } from "@/lib/video/script";
 import { soundtrack, voiceTrack } from "@/lib/video/audio";
 import { readWav, splitLines } from "@/lib/video/voice";
 import { beatFrame, flight } from "@/lib/video/astra-motion.mjs";
@@ -57,6 +57,39 @@ describe("reel script", () => {
     expect(stat("a $1.5 billion deal")).toMatchObject({ before: "$", value: 1.5, decimals: 1, after: "billion" });
     expect(stat("40% of jobs")).toMatchObject({ value: 40, after: "%" });
     expect(stat("Version 5 is out in 2026")).toBeNull();
+  });
+  it("doesn't blow up a meaningless 2x", () => {
+    expect(stat("it costs 2x now")).toBeNull();
+    expect(stat("10x faster")).toMatchObject({ value: 10, after: "x" });
+  });
+  it("rejects lines nobody would say out loud", () => {
+    const say = (text: string) => reelProblems({ ...reel, scenes: [reel.scenes[0], { ...reel.scenes[1], text }] }).join();
+    expect(say("max_tokens badhana padega")).toContain("max_tokens");
+    expect(say("ye kaam {} se hoga")).toContain("plain words");
+    expect(say("₹2,000 se upar charge, samjhe?")).toBe("");
+    expect(say("x".repeat(70))).toContain("one breath");
+  });
+  it("shows a few words at a time and never strands a short one", () => {
+    const parts = captionChunks("Beta, ye toh bahut sanskaari hai");
+    expect(parts.flat().join(" ")).toBe("Beta, ye toh bahut sanskaari hai");
+    for (const line of ["Mummy, woh sabse aise hi bolta hai", "Aur subah tak shikayaton ki line lag gayi", "Usne kabhi bartan dhoye hain?", "Ek do teen chaar ho"]) {
+      const chunks = captionChunks(line);
+      expect(chunks.flat().join(" ")).toBe(line);
+      expect(chunks.every((c) => c.length <= 5)).toBe(true);
+      expect(chunks.at(-1)!.length > 1 || chunks.at(-1)![0].length >= 8).toBe(true);
+    }
+  });
+  it("lights words only while there is sound, in order", () => {
+    // Half a second of silence in the middle of a 3s line, at 30 frames a second.
+    const loud = Float32Array.from({ length: 90 }, (_, i) => (i >= 40 && i < 55 ? 0 : 1));
+    const cues = wordCues(["ek", "do", "teen", "char", "paanch"], { start: 10, end: 13 }, loud);
+    expect([...cues].sort((a, b) => a - b)).toEqual(cues);
+    expect(cues[0]).toBe(10);
+    for (const c of cues) expect(c - 10 < 40 / 30 || c - 10 >= 55 / 30).toBe(true);
+  });
+  it("shows the critic the words inside a scene", () => {
+    const show = { type: "alerts" as const, items: ["₹500 debited"], tone: "bad" as const };
+    expect(assetText({ text: "x", asset: { ...reel, scenes: [{ ...reel.scenes[0], show }] } })).toContain("₹500 debited");
   });
   it("holds each scene for as long as its line is spoken", () => {
     const { stations } = timeline(reel, [1.2, 4.1, 0.4, 2]);
@@ -116,7 +149,7 @@ describe("reel checks and publishing", () => {
     expect(bufferThreadsInput("c", p).assets).toEqual([{ video: { url: "https://b/v.mp4" } }]);
   });
   it("accepts the writer's raw output", () => {
-    const v = toVariant({ text: "caption", selfReply: null, thread: [], asset: { ...reel, scenes: reel.scenes.map((s) => ({ ...s, label: s.label ?? null })) } }, "reel");
+    const v = toVariant({ text: "caption", selfReply: null, thread: [], asset: { ...reel, scenes: reel.scenes.map((s) => ({ ...s, label: s.label ?? null, show: { type: "icon" as const, items: [], tone: "neutral" as const } })) } }, "reel");
     expect(v.asset).toEqual(reel);
   });
 });

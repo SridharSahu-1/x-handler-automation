@@ -36,6 +36,17 @@ export function cooldownFor(message: string): number {
   return 0;
 }
 
+/**
+ * How long to wait before retrying after `llmObject`/`llmText` failed, or 0 when waiting won't help.
+ * One free model is enough, so it's the soonest any of them recovers (a garbled answer counts as
+ * soon), growing with each attempt so a longer outage is still sat out.
+ */
+export function retryDelay(message: string, attempt: number): number {
+  const waits = message.split(" | ").map(cooldownFor);
+  if (!waits.some(Boolean)) return 0;
+  return Math.min(5 * 60_000, Math.max(attempt * 60_000, Math.min(...waits)));
+}
+
 /** Runs the request against each configured provider's models until one succeeds. */
 async function withFallback<T>(prefer: ProviderName | undefined, fn: (model: LanguageModel) => Promise<T>): Promise<T> {
   const errors: string[] = [];

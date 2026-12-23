@@ -51,18 +51,24 @@ export function spokenLines(spec: ReelSpec): SpokenLine[] {
 
 /** Everything the viewer reads and hears, for the critic and the fact-checker. */
 export function reelText(spec: ReelSpec): string {
-  return [spec.hook, ...spec.scenes.map((s) => (s.label ? `${s.label}: ${s.text}` : s.text)), spec.end].join("\n");
+  return [spec.hook, ...spec.scenes.map((s) => `${s.label ? `${s.label}: ` : ""}${s.text}${s.show?.items.length ? ` [on screen: ${s.show.items.join(" / ")}]` : ""}`), spec.end].join("\n");
 }
 
 /** Problems with a script that need no LLM. */
 export function reelProblems(spec: ReelSpec): string[] {
   const out: string[] = [];
-  if (spec.hook.length > 70) out.push(`reel hook too long (${spec.hook.length}/70 characters)`);
+  if (spec.hook.length > 60) out.push(`reel hook too long (${spec.hook.length}/60 characters)`);
   if (spec.scenes.length < 2) out.push("reel needs at least 2 scenes");
   spec.scenes.forEach((s, i) => {
-    if (s.text.length > 90) out.push(`reel scene ${i + 1} too long (${s.text.length}/90 characters)`);
+    if (s.text.length > 65) out.push(`reel scene ${i + 1} too long to say in one breath (${s.text.length}/65 characters)`);
+    s.show?.items.forEach((t) => t.length > 26 && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/26 characters)`));
   });
-  if (spec.end.length > 80) out.push(`reel ending too long (${spec.end.length}/80 characters)`);
+  if (spec.end.length > 65) out.push(`reel ending too long (${spec.end.length}/65 characters)`);
+  // Spoken lines are said to a friend: nobody says "max_tokens" or "JSON schema" with brackets out loud.
+  for (const t of [spec.hook, ...spec.scenes.map((s) => s.text), spec.end]) {
+    const code = t.match(/\w+_\w+|\w+\(\)|[{}<>[\]`|]/);
+    if (code) out.push(`reel line says code out loud ("${code[0]}"): say it in plain words`);
+  }
   const { seconds } = timeline(spec);
   if (seconds > MAX_SECONDS) out.push(`reel too long (${seconds}s, max ${MAX_SECONDS}s): cut words or a scene`);
   return out;
@@ -84,5 +90,39 @@ export function stat(text: string): { before: string; value: number; decimals: n
   if (!m) return null;
   const digits = (m[2] ?? m[4]).replace(/,/g, "");
   const unit = m[3] ?? m[5] ?? "";
+  if (/^x$/i.test(unit) && Number(digits) < 3) return null; // "2x" on its own says nothing
   return { before: m[1] ?? "", value: Number(digits), decimals: digits.split(".")[1]?.length ?? 0, after: unit };
+}
+
+/** Splits a line into the few words shown at a time, breaking after punctuation where it can. */
+export function captionChunks(text: string): string[][] {
+  const out: string[][] = [[]];
+  for (const word of text.trim().split(/\s+/)) {
+    const cur = out.at(-1)!;
+    const full = cur.length >= 4 || (cur.length > 0 && [...cur, word].join(" ").length > 20);
+    if (full || (cur.length > 1 && /[,.?!:;…]$/.test(cur.at(-1)!))) out.push([word]);
+    else cur.push(word);
+  }
+  // A single short word never stands alone at the end.
+  const last = out.at(-1)!, prev = out.at(-2);
+  if (prev && last.length === 1 && last[0].length < 8) {
+    if (prev.length > 2) last.unshift(prev.pop()!);
+    else { prev.push(...last); out.pop(); }
+  }
+  return out;
+}
+
+/** When each word is said. No model gives timings, so a word's share is its length, counted only over the parts where there's sound. */
+export function wordCues(words: string[], say: { start: number; end: number }, loudness?: Float32Array, hop = 1 / FPS): number[] {
+  // "₹2,000" is one short word to look at and four to say.
+  const weight = words.map((w) => w.length + 2 + 3 * (w.match(/\d/g)?.length ?? 0));
+  const total = weight.reduce((a, b) => a + b, 0);
+  const voiced: number[] = [];
+  loudness?.forEach((v, i) => { if (v > 0.08) voiced.push(i); });
+  let run = 0;
+  return weight.map((w) => {
+    const share = run / total;
+    run += w;
+    return voiced.length > 4 ? say.start + voiced[Math.floor(share * voiced.length)] * hop : say.start + (say.end - say.start) * share;
+  });
 }
