@@ -30,7 +30,7 @@ export type Variant = {
 /** Who speaks a line of a reel. Two voices per reel: that's what one free voice request can hold. */
 export type ReelVoice = "female" | "male";
 /** What a scene shows while its line is spoken. `items` are the few words that appear inside it. */
-export type ReelShow = { type: "icon" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral" };
+export type ReelShow = { type: "icon" | "source" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral" };
 /** A short vertical video. skit: characters talking · explainer: a story in a few points. */
 export type ReelSpec = {
   kind: "reel";
@@ -38,13 +38,18 @@ export type ReelSpec = {
   hook: string;
   /** Icon names come from lib/video/icons.ts. */
   hookIcon: string;
+  /** The thing the story is about, as the character that presents it (lib/video/cast.ts). */
+  host?: string;
+  /** The word or two of the hook (and of the ending) that get the marker. */
+  hookEmphasis?: string;
   /** Reads the hook. */
   narrator: ReelVoice;
-  scenes: { label?: string; icon: string; text: string; voice: ReelVoice; mood?: string; show?: ReelShow }[];
+  scenes: { label?: string; icon: string; text: string; voice: ReelVoice; mood?: string; show?: ReelShow; /** Explainers: a few words above the picture. */ title?: string; emphasis?: string }[];
   end: string;
   endIcon: string;
   endVoice: ReelVoice;
   endMood?: string;
+  endEmphasis?: string;
 };
 export type AssetSpec = ImageSpec | ReelSpec;
 export type ImageSpec =

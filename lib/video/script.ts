@@ -6,7 +6,7 @@ export const BPM = 120;
 /** At 120 BPM a beat is exactly half a second, so every cut can sit on the music. */
 export const BEAT = 60 / BPM;
 /** X allows 140s without Premium; short loops get watched to the end, which is what gets them shown. */
-export const MAX_SECONDS = 30;
+export const MAX_SECONDS = 40;
 /** The voice starts just after a scene lands, and the scene holds briefly after it. */
 export const VOICE_LEAD = 0.3;
 const VOICE_TAIL = 0.4;
@@ -51,7 +51,7 @@ export function spokenLines(spec: ReelSpec): SpokenLine[] {
 
 /** Everything the viewer reads and hears, for the critic and the fact-checker. */
 export function reelText(spec: ReelSpec): string {
-  return [spec.hook, ...spec.scenes.map((s) => `${s.label ? `${s.label}: ` : ""}${s.text}${s.show?.items.length ? ` [on screen: ${s.show.items.join(" / ")}]` : ""}`), spec.end].join("\n");
+  return [spec.hook, ...spec.scenes.map((s) => `${s.label ? `${s.label}: ` : ""}${s.text}${s.title ? ` [headline: ${s.title}]` : ""}${s.show?.items.length ? ` [on screen: ${s.show.items.join(" / ")}]` : ""}`), spec.end].join("\n");
 }
 
 /** Problems with a script that need no LLM. */
@@ -61,7 +61,8 @@ export function reelProblems(spec: ReelSpec): string[] {
   if (spec.scenes.length < 2) out.push("reel needs at least 2 scenes");
   spec.scenes.forEach((s, i) => {
     if (s.text.length > 65) out.push(`reel scene ${i + 1} too long to say in one breath (${s.text.length}/65 characters)`);
-    s.show?.items.forEach((t) => t.length > 26 && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/26 characters)`));
+    if ((s.title?.length ?? 0) > 36) out.push(`reel scene ${i + 1} headline too long (${s.title!.length}/36 characters)`);
+    if (s.show?.type !== "source") s.show?.items.forEach((t) => t.length > 26 && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/26 characters)`));
   });
   if (spec.end.length > 65) out.push(`reel ending too long (${spec.end.length}/65 characters)`);
   // Spoken lines are said to a friend: nobody says "max_tokens" or "JSON schema" with brackets out loud.
@@ -85,7 +86,8 @@ export function pickIcon(name: string, fallback: string): string {
 }
 
 /** An amount worth showing big ("₹2,000", "40%", "$1.5 billion"), if the line has one. */
-export function stat(text: string): { before: string; value: number; decimals: number; after: string } | null {
+export type Stat = { before: string; value: number; decimals: number; after: string };
+export function stat(text: string): Stat | null {
   const m = text.match(/([₹$€£])\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(lakh crore|lakh|crore|million|billion|trillion|k|cr|bn)\b)?|(\d[\d,]*(?:\.\d+)?)\s?(%|(?:lakh crore|lakh|crore|million|billion|trillion|x)\b)/i);
   if (!m) return null;
   const digits = (m[2] ?? m[4]).replace(/,/g, "");
@@ -94,12 +96,22 @@ export function stat(text: string): { before: string; value: number; decimals: n
   return { before: m[1] ?? "", value: Number(digits), decimals: digits.split(".")[1]?.length ?? 0, after: unit };
 }
 
+/** Which words carry the stress: the ones in `phrase`, when it really is part of the line. */
+export function emphasised(words: string[], phrase?: string): Set<number> {
+  const plain = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}₹%]/gu, "");
+  const want = (phrase ?? "").split(/\s+/).map(plain).filter(Boolean);
+  if (!want.length || want.length >= words.length) return new Set();
+  const have = words.map(plain);
+  const at = have.findIndex((_, i) => want.every((w, k) => have[i + k] === w));
+  return new Set(at < 0 ? [] : want.map((_, k) => at + k));
+}
+
 /** Splits a line into the few words shown at a time, breaking after punctuation where it can. */
 export function captionChunks(text: string): string[][] {
   const out: string[][] = [[]];
   for (const word of text.trim().split(/\s+/)) {
     const cur = out.at(-1)!;
-    const full = cur.length >= 4 || (cur.length > 0 && [...cur, word].join(" ").length > 20);
+    const full = cur.length >= 4 || (cur.length > 0 && [...cur, word].join(" ").length > 24);
     if (full || (cur.length > 1 && /[,.?!:;…]$/.test(cur.at(-1)!))) out.push([word]);
     else cur.push(word);
   }

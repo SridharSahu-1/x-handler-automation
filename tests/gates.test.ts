@@ -1,3 +1,4 @@
+import { isRelated } from "@/lib/content/research";
 import { describe, it, expect, vi } from "vitest";
 
 // The critic says the post is mostly about the author's life.
@@ -30,7 +31,6 @@ describe("quality gates", () => {
 
 describe("research relevance", () => {
   it("keeps search hits about the same subject and drops unrelated news", async () => {
-    const { isRelated } = await import("@/lib/content/research");
     const topic = "Mistral releases Le Chonk, a 400B open-weights model";
     expect(isRelated(topic, "Mistral's new Le Chonk AI model is big, open and available for download")).toBe(true);
     expect(isRelated(topic, "NASA officially ends Swift space telescope mission after failed rescue attempt")).toBe(false);

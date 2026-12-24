@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { captionChunks, pickIcon, reelProblems, spokenLines, stat, timeline, wordCues, BEAT, VOICE_LEAD } from "@/lib/video/script";
+import { captionChunks, emphasised, pickIcon, reelProblems, spokenLines, stat, timeline, wordCues, BEAT, VOICE_LEAD } from "@/lib/video/script";
 import { soundtrack, voiceTrack } from "@/lib/video/audio";
+import { castOf, characterOf, hostOf } from "@/lib/video/cast";
+import { focus, moments, perch, type PreparedShow } from "@/lib/video/shows";
 import { readWav, splitLines } from "@/lib/video/voice";
 import { beatFrame, flight } from "@/lib/video/astra-motion.mjs";
 import { assetText, cheapProblems } from "@/lib/content/gates";
@@ -9,12 +11,12 @@ import { toVariant } from "@/lib/content/draft";
 import type { ReelSpec } from "@/lib/db/schema";
 
 const reel = {
-  kind: "reel", style: "skit", hook: "Mummy hears about UPI charges", hookIcon: "wallet", narrator: "male",
+  kind: "reel", style: "skit", hook: "Mummy hears about UPI charges", hookIcon: "wallet", host: "coin" as const, hookEmphasis: "UPI charges", narrator: "male",
   scenes: [
     { label: "Mummy", icon: "coffee", text: "Chai pe bhi charge?", voice: "female", mood: "shocked" },
     { label: "Me", icon: "receipt", text: "Sirf merchants ke liye", voice: "male", mood: "patient" },
   ],
-  end: "Aur hum wapas toffee pe", endIcon: "coins", endVoice: "male", endMood: "defeated",
+  end: "Aur hum wapas toffee pe", endIcon: "coins", endVoice: "male", endMood: "defeated", endEmphasis: "toffee pe",
 } satisfies ReelSpec;
 
 /** A recording: a tone for each line, with pauses inside and between lines. */
@@ -44,7 +46,7 @@ describe("reel script", () => {
     expect(reelProblems(reel)).toEqual([]);
     expect(reelProblems({ ...reel, hook: "x".repeat(80) }).join()).toContain("hook too long");
     const long = { text: "word ".repeat(17).trim(), icon: "clock", voice: "female" as const };
-    expect(reelProblems({ ...reel, scenes: Array(5).fill(long) }).join()).toContain("reel too long");
+    expect(reelProblems({ ...reel, scenes: Array(8).fill(long) }).join()).toContain("reel too long");
   });
   it("maps near-miss icon names onto the set", () => {
     expect(pickIcon("Wallet", "x")).toBe("wallet");
@@ -57,6 +59,12 @@ describe("reel script", () => {
     expect(stat("a $1.5 billion deal")).toMatchObject({ before: "$", value: 1.5, decimals: 1, after: "billion" });
     expect(stat("40% of jobs")).toMatchObject({ value: 40, after: "%" });
     expect(stat("Version 5 is out in 2026")).toBeNull();
+  });
+  it("stresses only words that are really in the line", () => {
+    expect([...emphasised(["Ye", "band", "ho", "gaya!"], "ho gaya")]).toEqual([2, 3]);
+    expect(emphasised(["Ye", "gaya"], "kuch aur").size).toBe(0);
+    expect(emphasised(["Ye", "gaya"], "ye gaya").size).toBe(0);
+    expect(emphasised(["Ye", "gaya"], undefined).size).toBe(0);
   });
   it("doesn't blow up a meaningless 2x", () => {
     expect(stat("it costs 2x now")).toBeNull();
@@ -104,9 +112,66 @@ describe("reel script", () => {
     const { stations, seconds } = timeline(reel);
     expect(soundtrack(stations, seconds, 3).length).toBe(44 + seconds * 44_100 * 2);
   });
+  it("adds sound effects without changing the length, and ignores ones past the end", () => {
+    const { stations, seconds } = timeline(reel);
+    const plain = soundtrack(stations, seconds, 3);
+    const sounds = (["pop", "ding", "key", "swipe", "good", "bad", "hop"] as const).map((sound, k) => ({ at: 0.5 + k * 0.4, sound }));
+    const full = soundtrack(stations, seconds, 3, [...sounds, { at: seconds - 0.01, sound: "good" }, { at: seconds + 5, sound: "bad" }]);
+    expect(full.length).toBe(plain.length);
+    expect(Buffer.compare(full, plain)).not.toBe(0);
+  });
+  it("makes every picture's point while its line is being said", () => {
+    const block = { words: [], size: 40, height: 100, rows: 2 };
+    const line = { words: [], size: 40, width: 100 };
+    const show = (type: PreparedShow["type"], lines: number, blocks: number) => ({ type, tone: "neutral", icon: "", icons: [], lines: Array(lines).fill(line), blocks: Array(blocks).fill(block), small: [] }) as PreparedShow;
+    const all = [show("terminal", 3, 0), show("alerts", 3, 0), show("cards", 0, 3), show("flow", 0, 4), show("chat", 0, 2), show("source", 0, 1), show("versus", 0, 2), show("chart-up", 1, 0), show("chart-down", 0, 0), show("number", 0, 0), show("icon", 0, 0)];
+    for (const s of all) {
+      const { at, pay } = moments(s, 2.4);
+      expect([...at].sort((a, b) => a - b), s.type).toEqual(at);
+      expect(pay, s.type).toBeGreaterThanOrEqual(at.at(-1)!);
+      expect(pay, s.type).toBeLessThanOrEqual(2.4);
+      // The host stands clear of the captions, with room for the camera's lean.
+      expect(perch(s).y, s.type).toBeLessThanOrEqual(440);
+      expect(Math.abs(focus(s).x), s.type).toBeLessThanOrEqual(240);
+    }
+  });
   it("vendored astra helpers behave as documented", () => {
     expect(beatFrame(12, 120, 60, 0.2)).toBe(372);
     expect(flight(1, [0, 0, 0], [2, 0, -1])).toEqual([2, 0, -1]);
+  });
+});
+
+describe("reel characters", () => {
+  const about = (hook: string, host?: string) => hostOf({ ...reel, host, hook, scenes: [] , end: "" });
+  it("matches the host to the story", () => {
+    expect(about("Aapka AI app kal band ho sakta hai")).toBe("robot");
+    expect(about("UPI pe ab charge lagega")).toBe("coin");
+    expect(about("Ye OTP scam sabko phasa raha hai")).toBe("lock");
+    expect(about("WhatsApp ka naya feature")).toBe("phone");
+    expect(about("Nvidia ka naya chip aa gaya")).toBe("chip");
+    expect(about("Chai pe charcha")).toBe("chai");
+    expect(about("Kuch bhi ho sakta hai", "car")).toBe("car");
+  });
+  it("doesn't take a chai glass for a story that isn't about chai", () => {
+    expect(about("ISRO ne kamaal kar diya", "chai")).toBe("rocket");
+    expect(about("Main kal said hai", undefined)).toBe("laptop"); // "said" doesn't contain "ai"
+  });
+  it("draws people as who they are", () => {
+    expect(characterOf("Mummy", "female")).toBe("mummy");
+    expect(characterOf("Sharma ji", "male")).toBe("papa");
+    expect(characterOf("HR", "female")).toBe("hr");
+    expect(characterOf("Tech Lead", "male")).toBe("boss");
+    expect(characterOf("ChatGPT", "male")).toBe("robot");
+    expect(characterOf("Me", "male")).toBe("man");
+    expect(characterOf("Me", "female")).toBe("woman");
+  });
+  it("keeps two speakers apart even with the same voice, and gives the ending to the right one", () => {
+    const line = (label: string, voice: "female" | "male") => ({ label, voice, icon: "coffee", text: "haan" });
+    expect(castOf(reel)).toEqual({ cast: [{ label: "Mummy", look: "mummy" }, { label: "Me", look: "man" }], speaker: [0, 0, 1, 1] });
+    const two = castOf({ ...reel, scenes: [line("Priya", "female"), line("Neha", "female"), line("Priya", "female")], endVoice: "female" });
+    expect(two.speaker).toEqual([0, 0, 1, 0, 1]);
+    expect(two.cast[0].look).not.toBe(two.cast[1].look);
+    expect(castOf({ ...reel, scenes: [line("Me", "male")], endVoice: "female" }).speaker).toEqual([0, 0, 0]);
   });
 });
 
@@ -149,7 +214,15 @@ describe("reel checks and publishing", () => {
     expect(bufferThreadsInput("c", p).assets).toEqual([{ video: { url: "https://b/v.mp4" } }]);
   });
   it("accepts the writer's raw output", () => {
-    const v = toVariant({ text: "caption", selfReply: null, thread: [], asset: { ...reel, scenes: reel.scenes.map((s) => ({ ...s, label: s.label ?? null, show: { type: "icon" as const, items: [], tone: "neutral" as const } })) } }, "reel");
+    const v = toVariant({ text: "caption", selfReply: null, thread: [], asset: { ...reel, scenes: reel.scenes.map((s) => ({ ...s, label: s.label ?? null, show: { type: "icon" as const, items: [], tone: "neutral" as const }, title: null, emphasis: null })) } }, "reel");
     expect(v.asset).toEqual(reel);
+  });
+  it("keeps headlines for explainers, and drops a picture it can't draw", () => {
+    const scene = (type: "flow" | "chat" | "source", items: string[]) => ({ label: null, icon: "robot", text: "line", voice: "male" as const, mood: "calm", show: { type, items, tone: "neutral" as const }, title: "Kaise hua", emphasis: "hua" });
+    const v = toVariant({ text: "c", selfReply: null, thread: [], asset: { ...reel, style: "explainer", scenes: [scene("flow", ["a", "b", "c", "d"]), scene("chat", ["only a question"]), scene("source", [])] } }, "reel");
+    const scenes = (v.asset as ReelSpec).scenes;
+    expect(scenes[0]).toMatchObject({ title: "Kaise hua", emphasis: "hua", show: { items: ["a", "b", "c", "d"] } });
+    expect(scenes[1].show).toBeUndefined();
+    expect(scenes[2].show?.type).toBe("source");
   });
 });

@@ -5,9 +5,12 @@ const RATE = 44_100;
 
 /**
  * An original backing track, synthesised here so there's never a copyright claim: warm pads, a soft
- * plucked melody with echo, a light pulse, a whoosh into each scene and a lift on the ending.
+ * plucked melody with echo, a light pulse, a whoosh into each scene and a lift on the ending. `cues` are the small
+ * sounds of what happens on screen: a card landing, a key press, a marker, good or bad news.
  */
-export function soundtrack(stations: Station[], seconds: number, seed: number): Uint8Array {
+export type Cue = { at: number; sound: "pop" | "ding" | "key" | "swipe" | "good" | "bad" | "hop" };
+
+export function soundtrack(stations: Station[], seconds: number, seed: number, cues: Cue[] = []): Uint8Array {
   const n = Math.ceil(seconds * RATE);
   const mix = new Float32Array(n);
   let rnd = (seed * 2654435761) >>> 0 || 1;
@@ -72,6 +75,17 @@ export function soundtrack(stations: Station[], seconds: number, seed: number): 
     });
     if (s.kind === "end") [12, 16, 19, 24, 28].forEach((semi, k) => pluck(s.start + k * 0.06, hz(semi), 0.11));
   });
+
+  const root2 = root * 4; // effects are in the music's own key
+  for (const { at, sound } of cues) {
+    if (sound === "pop") add(at, 0.12, (t) => 0.16 * Math.min(1, t * 500) * Math.exp(-t * 38) * Math.sin(TAU * (420 * t + 9 * (1 - Math.exp(-t * 40)))));
+    else if (sound === "hop") add(at, 0.16, (t) => 0.13 * Math.min(1, t * 300) * Math.exp(-t * 26) * Math.sin(TAU * (150 * t + 3 * (1 - Math.exp(-t * 30)))));
+    else if (sound === "key") add(at, 0.03, (t) => 0.07 * Math.exp(-t * 190) * noise());
+    else if (sound === "swipe") add(at, 0.3, (t) => 0.035 * Math.sin((Math.PI * t) / 0.3) ** 2 * noise());
+    else if (sound === "ding") [0, 0.09].forEach((d, k) => add(at + d, 0.5, (t) => 0.07 * Math.min(1, t * 400) * Math.exp(-t * 9) * Math.sin(TAU * root2 * (k ? 2 : 1.5) * t)));
+    else if (sound === "good") [1, 1.25, 1.5, 2].forEach((m, k) => add(at + k * 0.055, 0.6, (t) => 0.06 * Math.min(1, t * 400) * Math.exp(-t * 7) * Math.sin(TAU * root2 * m * t)));
+    else [1, 0.84].forEach((m, k) => add(at + k * 0.14, 0.32, (t) => 0.1 * Math.min(1, t * 200) * Math.exp(-t * 9) * Math.tanh(2 * Math.sin((TAU * root2 * m * t) / 4))));
+  }
 
   const fade = Math.round(0.8 * RATE);
   for (let i = 0; i < n; i++) mix[i] = Math.tanh(mix[i] * 1.4) * Math.min(1, (n - i) / fade);

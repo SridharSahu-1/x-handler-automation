@@ -7,11 +7,14 @@ import { renderAsync } from "@resvg/resvg-js";
 import ffmpegStatic from "ffmpeg-static";
 import type { ReelSpec } from "../db/schema";
 import { beatFrame, flight, type Vec3 } from "./astra-motion.mjs";
-import { soundtrack, voiceTrack } from "./audio";
+import { soundtrack, voiceTrack, type Cue } from "./audio";
+import { castOf, hostOf } from "./cast";
 import { ICONS } from "./icons";
-import { BPM, captionChunks, FPS, stat, timeline, wordCues, type Station } from "./script";
-import { drawShow, prepareShow } from "./shows";
-import { layout, outline } from "./type";
+import { ACCENTS, badge, card, clamp, easeInOut, easeOut, f, glyph, INK, PAPER, pop, type Theme } from "./look";
+import { mascot, type Pose } from "./mascot";
+import { BPM, captionChunks, emphasised, FPS, stat, timeline, wordCues, type Station } from "./script";
+import { drawShow, focus, moments, perch, prepareShow } from "./shows";
+import { layout, outline, type Block } from "./type";
 import { envelope, type Voice } from "./voice";
 
 // Scenes are laid out on a 1080×1920 canvas and drawn at 720×1280, X's recommended portrait size.
@@ -20,338 +23,310 @@ const W = 1080;
 const H = 1920;
 const OUT_W = 720;
 const OUT_H = 1280;
-/** The tile sits here; the top and bottom ~15% stay clear of the app's own buttons. */
-const HERO_Y = 640;
-const TILE = 380;
-/** Captions are centred here. */
-const TEXT_Y = 1230;
-const RING = 285;
-/** The soft lights are drawn at this size and scaled up: they're blurry anyway, and cost most of the CPU at full size. */
+// Top to bottom: headline, picture, captions. The outer ~12% stays clear of the app's own buttons.
+const TITLE_Y = 205;
+const STAGE_Y = 865;
+const CAPTION_Y = 1480;
+/** The pictures are designed 860-900 wide; this fills the frame a little more. */
+const SHOW_SCALE = 1.03;
+/** The backdrop is drawn at this size and scaled up: it's all soft light, and costs most of the CPU at full size. */
 const GLOW_W = 90;
 const GLOW_H = 160;
+/** How long a scene takes to clear out before the next one's beat. */
+const LEAVE = 0.2;
+const HOP = 0.42;
+/** What a part of each picture sounds like as it arrives. */
+const SOUNDS: Record<string, Cue["sound"] | undefined> = { alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop" };
 
-// Two soft lights over near-black, and one bright accent that always means "look here".
-const PALETTES = [
-  { bg: ["#0a0a1f", "#05050f"], glow: ["#5b3df5", "#c02ad1"], accent: ["#7df9ff", "#4aa8ff"] },
-  { bg: ["#04161a", "#03090c"], glow: ["#0fa3a3", "#2d5bff"], accent: ["#c6ff6b", "#3ff0a5"] },
-  { bg: ["#1a0812", "#0b0408"], glow: ["#e0315f", "#7a2bff"], accent: ["#ffd07a", "#ff8a5c"] },
-  { bg: ["#07112b", "#040816"], glow: ["#1f6bff", "#00b8d9"], accent: ["#ffe27a", "#ffb03a"] },
-];
-
-const clamp = (x: number) => Math.min(1, Math.max(0, x));
-const easeOut = (x: number) => 1 - (1 - clamp(x)) ** 4;
-const easeInOut = (x: number) => ((x = clamp(x)), x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2);
-/** 0→1 with one small overshoot: things arrive with weight, then settle. */
-const pop = (t: number, seconds = 0.55) => {
-  const u = clamp(t / seconds);
-  return u >= 1 ? 1 : 1 - Math.exp(-6.5 * u) * Math.cos(u * 7);
-};
-const f1 = (x: number) => x.toFixed(1);
-const f3 = (x: number) => x.toFixed(3);
-
-export type Scene = { stations: Station[]; seconds: number; frames: number; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The lights behind it: GLOW_W×GLOW_H RGB. */ glowAt: (frame: number) => Uint8Array };
+export type Scene = { stations: Station[]; seconds: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The backdrop behind it: GLOW_W×GLOW_H RGB. */ glowAt: (frame: number) => Uint8Array };
 
 /** Everything needed to draw any frame, in any order: each frame depends only on its own time. */
 export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null }): Promise<Scene> {
   const { voice } = opts;
   const { stations, seconds } = timeline(spec, voice?.lines.map((l) => l.length / voice.rate));
-  const pal = PALETTES[opts.seed % PALETTES.length];
+  const accent = ACCENTS[opts.seed % ACCENTS.length];
   const skit = spec.style === "skit";
+  const hostLook = hostOf(spec);
+  const { cast, speaker } = castOf(spec);
+  const last = stations.length - 1;
   // Snapped to the beat's exact frame, so picture and sound land together.
   const land = stations.map((s) => beatFrame(s.start / (60 / BPM), BPM, FPS) / FPS);
   const loud = voice?.lines.map((l) => envelope(l, voice.rate, 1 / FPS));
 
+  // Dark to open and close, light in between, and dark again for bad news: the change itself keeps you watching.
+  const themes: Theme[] = [];
+  stations.forEach((s, i) => {
+    const beat = spec.scenes[i - 1];
+    themes.push(s.kind !== "beat" ? INK : skit ? PAPER : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
+  });
+
   const scenes = await Promise.all(stations.map(async (s, i) => {
     const words = s.text.trim().split(/\s+/);
     const cues = wordCues(words, s.say, loud?.[i]);
-    // The hook stays whole (it's the first frame and the poster) and so does the ending; lines in
-    // between are a few big words at a time, which is all anyone reads while watching.
-    const parts = s.kind === "beat" ? captionChunks(s.text) : [words];
+    const beat = spec.scenes[i - 1];
+    if (s.kind !== "beat") {
+      const strong = emphasised(words, s.kind === "hook" ? spec.hookEmphasis : spec.endEmphasis);
+      const head = await layout(s.text, { width: 900, lines: 3, max: 116, min: 68, face: (k) => (strong.has(k) ? "serif" : "bold") });
+      return { head, strong, cues, captions: [], label: null, show: skit && s.kind === "end" ? null : await prepareShow(undefined, s.icon, null) };
+    }
     let k = 0;
-    const captions = await Promise.all(parts.map(async (part) => {
+    const captions = await Promise.all(captionChunks(s.text).map(async (part) => {
       const from = k;
       k += part.length;
-      const text = await layout(part.join(" "), s.kind === "beat" ? { width: 940, lines: 2, max: 156, min: 84 } : { width: 940, lines: 3, max: 132, min: 72 });
-      return { text, cues: cues.slice(from, k) };
+      return { text: await layout(part.join(" "), { width: 900, lines: 1, max: 78, min: 54 }), cues: cues.slice(from, k) };
     }));
-    const show = spec.scenes[i - 1]?.show;
-    const num = !skit && !show && s.kind === "beat" ? stat(s.text) : null;
-    return { captions, label: s.label && skit ? await outline(s.label) : null, num, unit: num?.after ? await outline(num.after) : null, show: show && s.kind === "beat" && !skit ? await prepareShow(show) : null };
+    const titleWords = beat.title?.trim().split(/\s+/).filter(Boolean) ?? [];
+    const strong = emphasised(titleWords, beat.emphasis);
+    const head = titleWords.length && !skit ? await layout(titleWords.join(" "), { width: 880, lines: 2, max: 84, min: 54, face: (n) => (strong.has(n) ? "serif" : "bold") }) : null;
+    return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text)) };
   }));
-  const digits = Object.fromEntries(await Promise.all([..."0123456789.,₹$€£"].map(async (c) => [c, await outline(c)] as const)));
   const handle = opts.handle ? await outline(`@${opts.handle}`) : null;
 
-  // In a skit each voice owns one side of the stage; everything else stays centred.
-  const side = (i: number) => (skit && stations[i].kind === "beat" ? (stations[i].voice === "female" ? -245 : 245) : 0);
-  const home = (i: number): Vec3 => [W / 2 + side(i), HERO_Y, 0];
   const rand = (i: number, k: number) => ((Math.imul(i * 7 + k + 1 + opts.seed * 31, 2654435761) >>> 0) % 1000) / 1000;
-  const dust = Array.from({ length: 34 }, (_, i) => ({ x: rand(i, 1) * W, y: rand(i, 2) * H, z: 0.3 + rand(i, 3) * 0.9, p: rand(i, 4) * 6.28 }));
+  const slabs = Array.from({ length: 12 }, (_, i) => ({ x: rand(i, 1) * W, y: rand(i, 2) * H, w: 90 + rand(i, 3) * 130, z: 0.4 + rand(i, 4) }));
+  const levelAt = (i: number, t: number) => loud?.[i]?.[Math.round((t - stations[i].say.start) * FPS)] ?? (t > stations[i].say.start && t < stations[i].say.end && !voice ? 0.35 + 0.3 * Math.sin(t * 17) : 0);
+  const at = (t: number) => Math.max(0, land.findLastIndex((l) => t >= l));
 
-  const glyph = (d: string, x: number, y: number, size: number, fill: string, extra = "") =>
-    `<path transform="translate(${f1(x)} ${f1(y)}) scale(${f3(size / 100)})" d="${d}" fill="${fill}"${extra}/>`;
-
-  function background(t: number, travel: number) {
-    const out: string[] = [];
-    // A floor in perspective that rolls towards you, faster while travelling between scenes.
-    const roll = (t * 0.22 + travel * 1.4) % 1;
-    for (let k = 0; k < 9; k++) {
-      const u = ((k + roll) / 9) ** 2.4;
-      out.push(`<rect x="0" y="${f1(1500 + u * 420)}" width="${W}" height="${f1(1 + u * 2.4)}" fill="#fff" opacity="${f3(0.03 + u * 0.1)}"/>`);
-    }
-    const spokes = Array.from({ length: 13 }, (_, k) => `M${W / 2 + (k - 6) * 90} 1500L${W / 2 + (k - 6) * 330} 1920`).join("");
-    out.push(`<path d="${spokes}" stroke="url(#floor)" stroke-width="2" fill="none"/>`);
-    for (const p of dust) {
-      const y = (((p.y - (t * 26 + travel * 520) * p.z) % H) + H) % H;
-      out.push(`<circle cx="${f1(p.x + Math.sin(t * 0.7 + p.p) * 16)}" cy="${f1(y)}" r="${f1(1.6 + p.z * 2.6)}" fill="#fff" opacity="${f3(0.12 + 0.3 * p.z * (0.5 + 0.5 * Math.sin(t * 1.7 + p.p)))}"/>`);
-    }
-    return out.join("");
-  }
-
-  /** Orbits and a tilting glass tile holding the icon, or the line's big number. */
-  function hero(i: number, t: number, level: number) {
-    const s = stations[i];
-    const { num, unit, show } = scenes[i];
-    if (show) return drawShow(show, { x: W / 2, y: HERO_Y + Math.sin(t * 1.5) * 8, age: t - land[i], hold: s.say.end - land[i], icon: ICONS[s.icon] ?? ICONS.sparkle, accent: pal.accent, level });
-    const age = t - land[i];
-    const inn = i ? pop(age) : 1;
-    const accent = skit && s.kind === "beat" && s.voice === "female" ? "url(#accentB)" : "url(#accent)";
-    const [x, y] = [home(i)[0], HERO_Y + Math.sin(t * 1.5) * 10];
-    const out: string[] = [];
-    if (i && age < 0.8) out.push(`<circle cx="${x}" cy="${f1(y)}" r="${f1(170 + easeOut(age / 0.8) * 330)}" fill="none" stroke="${accent}" stroke-width="${f1(10 * (1 - age / 0.8) + 0.1)}" opacity="${f3(1 - age / 0.8)}"/>`);
-    // Orbit rings draw themselves in, each with a small satellite.
-    for (const [k, r] of [RING, RING + 60].entries()) {
-      const len = 2 * Math.PI * r;
-      const drawn = i ? easeInOut((age - 0.1 - k * 0.12) / 0.9) : 1;
-      const spin = t * (k ? -34 : 48) + k * 140;
-      out.push(`<g transform="translate(${x} ${f1(y)}) rotate(${f1(spin)})"><circle r="${r}" fill="none" stroke="#fff" stroke-opacity="${k ? 0.12 : 0.2}" stroke-width="2.5" stroke-dasharray="${f1(len * drawn)} ${f1(len)}"/><circle cx="${r}" r="${f1((k ? 7 : 11) * drawn)}" fill="${accent}"/></g>`);
-    }
-    if (num) {
-      const u = easeOut((t - s.say.start + 0.1) / 1.1);
-      const shown = (num.value * u).toLocaleString(num.before === "₹" ? "en-IN" : "en-US", { minimumFractionDigits: num.decimals, maximumFractionDigits: num.decimals });
-      const chars = [...(num.before + shown)].map((c) => digits[c]).filter(Boolean);
-      const inline = /^(%|x|k)$/i.test(num.after);
-      const percent = num.after === "%";
-      const width = chars.reduce((a, g) => a + g.width, 0) + (inline && unit ? unit.width + 6 : 0);
-      const size = Math.min(250, 46_000 / width) * (0.94 + level * 0.05) * inn;
-      let cx = x - (width * size) / 200;
-      const base = y + size * (unit && !inline ? 0.2 : 0.36);
-      for (const g of inline && unit ? [...chars, unit] : chars) { out.push(glyph(g.d, cx, base, size, accent)); cx += (g.width * size) / 100; }
-      if (unit && !inline) out.push(glyph(unit.d, x - (unit.width * 72) / 200, base + 96, 72, "#fff", ` opacity="${f3(u)}"`));
-      // For a percentage the ring is the chart.
-      if (percent && num.value <= 100) {
-        const len = 2 * Math.PI * RING;
-        out.push(`<circle cx="${x}" cy="${f1(y)}" r="${RING}" transform="rotate(-90 ${x} ${f1(y)})" fill="none" stroke="${accent}" stroke-width="16" stroke-linecap="round" stroke-dasharray="${f1((len * num.value * u) / 100)} ${f1(len)}"/>`);
-      }
-      return out.join("");
-    }
-    // Turning about its vertical axis, the tile narrows a little and its shine slides across.
-    const turn = Math.sin(t * 1.1 + i) * 0.5 + (i ? (1 - easeOut(age / 0.7)) * 1.35 : 0);
-    const sx = Math.cos(turn) * inn * (1 + level * 0.05);
-    const h = TILE / 2;
-    out.push(
-      `<g transform="translate(${x} ${f1(y)}) skewY(${f1(Math.sin(turn) * 7)}) scale(${f3(sx)} ${f3(inn * (1 + level * 0.05))})">`,
-      `<rect x="${-h + 10}" y="${-h + 26}" width="${TILE - 20}" height="${TILE}" rx="84" fill="#000" opacity="0.28"/>`,
-      `<rect x="${-h}" y="${-h}" width="${TILE}" height="${TILE}" rx="84" fill="url(#glass)" stroke="url(#edge)" stroke-width="3"/>`,
-      `<ellipse cx="${f1(-turn * 150)}" cy="${-h + 62}" rx="150" ry="54" fill="url(#shine)"/>`,
-      `<g transform="translate(-126 -126) scale(0.985)" fill="${accent}">${ICONS[s.icon] ?? ICONS.sparkle}</g>`,
-      `</g>`,
-    );
-    return out.join("");
-  }
-
-  /** Loudness for one bar of a waveform, `k` bars from its middle (gentle movement when nobody speaks). */
-  function bar(i: number, t: number, k: number) {
-    const s = stations[i];
-    const env = loud?.[i];
-    if (env) return (env[Math.round((t - s.say.start) * FPS) - Math.abs(k)] ?? 0) * (1 - (Math.abs(k) / 13) ** 2);
-    const speaking = clamp((t - s.say.start) * 8 + 1) * clamp((s.say.end - t) * 6 + 1);
-    return speaking * (0.35 + 0.25 * Math.sin(t * 9 + k * 1.3) * Math.sin(t * 5.1 - k)) * (1 - (Math.abs(k) / 13) ** 2);
-  }
-
-  function wave(i: number, t: number) {
-    const bars = Array.from({ length: 23 }, (_, n) => {
-      const len = 8 + 76 * Math.max(0, bar(i, t, n - 11));
-      return `M${W / 2 + (n - 11) * 15} ${f1(1010 - len / 2)}v${f1(len)}`;
+  function backdrop(th: Theme, t: number) {
+    if (th === PAPER) return `<path d="${Array.from({ length: 12 }, (_, k) => `M${k * 98 + 1} 0V${H}`).join("")}${Array.from({ length: 20 }, (_, k) => `M0 ${k * 98 + 20}H${W}`).join("")}" stroke="#000" stroke-opacity="0.028" stroke-width="2"/>`;
+    return slabs.map((s) => {
+      const y = (((s.y - t * 16 * s.z) % (H + 100)) + H + 100) % (H + 100) - 50;
+      return `<rect x="${f(s.x - s.w / 2)}" y="${f(y)}" width="${f(s.w)}" height="${f(s.w * 0.36)}" rx="10" fill="#fff" opacity="${f(0.01 + 0.013 * s.z)}"/>`;
     }).join("");
-    return `<path d="${bars}" stroke="url(#accentU)" stroke-width="7" stroke-linecap="round" fill="none"/>`;
   }
 
-  /** The two speakers of a skit share one stage: whoever talks steps forward, the other waits. */
-  function stage(i: number, t: number, level: number) {
+  /** Headline words slide up out of nothing; the stressed ones are set in italics, or boxed when the headline is the whole scene. */
+  function headline(i: number, t: number) {
+    const { head, strong, cues } = scenes[i];
+    if (!head) return "";
+    const th = themes[i];
     const s = stations[i];
-    const out: string[] = [];
-    const draw = (who: Station["voice"], idx: number, active: boolean) => {
-      const since = t - land[i];
-      // Ease between waiting and talking whenever the turn passes over.
-      const was = i > 1 ? stations[i - 1].voice === who : false;
-      const u = easeInOut(since / 0.4);
-      const on = active ? (was ? 1 : u) : was ? 1 - u : 0;
-      const x = W / 2 + (who === "female" ? -245 : 245);
-      const y = HERO_Y + Math.sin(t * 1.5 + (who === "female" ? 0 : 2)) * 9 - on * 26;
-      const enter = i === 1 ? pop(since - (active ? 0 : 0.15)) : 1;
-      const z = (0.8 + 0.3 * on + (active ? level * 0.06 : 0)) * enter;
-      const accent = who === "female" ? "url(#accentB)" : "url(#accent)";
-      const station = stations[idx];
-      const label = scenes[idx].label;
-      const nod = active ? Math.sin(t * 7) * level * 3 : 0;
-      out.push(`<g transform="translate(${x} ${f1(y)}) rotate(${f1(nod)}) scale(${f3(z)})" opacity="${f3(0.4 + 0.6 * on)}">`);
-      if (active && since < 0.7) out.push(`<rect x="${f1(-215 - since * 130)}" y="${f1(-235 - since * 130)}" width="${f1(430 + since * 260)}" height="${f1(470 + since * 260)}" rx="${f1(80 + since * 90)}" fill="none" stroke="${accent}" stroke-width="6" opacity="${f3(1 - since / 0.7)}"/>`);
-      out.push(
-        `<rect x="-205" y="-205" width="410" height="470" rx="76" fill="#000" opacity="0.3"/>`,
-        `<rect x="-215" y="-235" width="430" height="470" rx="76" fill="url(#glass)" stroke="${on > 0.5 ? accent : "url(#edge)"}" stroke-width="4"/>`,
-        `<ellipse cx="-30" cy="-180" rx="170" ry="46" fill="url(#shine)"/>`,
-      );
-      const swap = active && !was ? pop(since - 0.08, 0.5) : active ? pop(since, 0.45) : 1;
-      out.push(`<g transform="translate(0 -62) scale(${f3(0.86 * Math.max(0.01, swap))}) translate(-128 -128)" fill="${accent}">${ICONS[station.icon] ?? ICONS.sparkle}</g>`);
-      if (label) out.push(glyph(label.d, -(label.width * Math.min(54, 34_000 / label.width)) / 200, 124, Math.min(54, 34_000 / label.width), "#fff"));
-      const bars = Array.from({ length: 15 }, (_, k) => {
-        const v = active ? Math.max(0, bar(i, t, k - 7)) : 0;
-        const len = 6 + 54 * v;
-        return `M${(k - 7) * 18} ${f1(180 - len / 2)}v${f1(len)}`;
-      }).join("");
-      out.push(`<path d="${bars}" stroke="#fff" stroke-opacity="${f3(0.35 + 0.65 * on)}" stroke-width="7" stroke-linecap="round" fill="none"/></g>`);
-    };
-    // Each side shows its speaker's latest line, or their first one if they haven't spoken yet.
-    const other = s.voice === "female" ? "male" : "female";
-    const beats = stations.flatMap((x, k) => (x.kind === "beat" ? [k] : []));
-    const idx = beats.filter((k) => k <= i && stations[k].voice === other).at(-1) ?? beats.find((k) => stations[k].voice === other);
-    if (idx !== undefined) draw(other, idx, false);
-    draw(s.voice, i, true);
-    return out.join("");
-  }
-
-  function words(i: number, t: number) {
-    const s = stations[i];
-    const { captions } = scenes[i];
-    const out: string[] = [];
     const age = t - land[i];
-    // Each group of words shows just before it's said and leaves as the next one comes.
-    const at = (c: number) => (c ? captions[c].cues[0] - 0.08 : 0);
-    let c = captions.length - 1;
-    while (c > 0 && t < at(c)) c--;
-    const { text, cues } = captions[c];
-    const since = c ? t - at(c) : age;
-    const enter = i || c ? pop(since, 0.34) : 1;
-    // Tall text grows downwards, never up into the waveform.
-    const top = Math.max(1085, TEXT_Y - text.height / 2);
-    out.push(`<g transform="translate(${W / 2} ${f1(TEXT_Y + (1 - Math.min(1, enter)) * 40)}) scale(${f3(0.82 + 0.18 * enter)}) translate(${-W / 2} ${-TEXT_Y})" opacity="${f3(i || c ? clamp(since / 0.1) : 1)}">`);
-    text.words.forEach((w, k) => {
-      const said = clamp((t - cues[k]) / 0.1);
-      const next = cues[k + 1] ?? captions[c + 1]?.cues[0] ?? s.say.end + 0.15;
-      const now = said * clamp((next + 0.06 - t) / 0.12);
-      const x = W / 2 + w.x;
-      const y = top + w.y - now * 6;
-      out.push(glyph(w.glyphs.d, x + 3, y + 6, text.size, "#000", ` opacity="0.35"`));
-      out.push(glyph(w.glyphs.d, x, y, text.size, "#fff", ` opacity="${f3(0.5 + 0.5 * said)}"`));
-      const tint = s.kind === "end" ? said : now;
-      if (tint > 0.01) out.push(glyph(w.glyphs.d, x, y, text.size, "url(#accentText)", ` opacity="${f3(tint)}"`));
+    const whole = s.kind !== "beat";
+    const top = whole ? 270 : TITLE_Y;
+    const out: string[] = [];
+    const show = (k: number) => {
+      if (!whole) return easeOut((age - 0.05 - k * 0.07) / 0.35);
+      // The first frame is also the thumbnail, so the hook is readable from the start and brightens as it's said.
+      const said = clamp((t - cues[k] + 0.05) / 0.18);
+      return s.kind === "hook" ? 0.38 + 0.62 * said : easeOut((age - 0.05 - k * 0.05) / 0.35) * (0.38 + 0.62 * said);
+    };
+    if (whole && strong.size) {
+      for (const y of new Set(head.words.map((w) => w.y))) {
+        const run = head.words.map((w, k) => ({ w, k })).filter(({ w, k }) => w.y === y && strong.has(k));
+        if (!run.length) continue;
+        const x0 = run[0].w.x - 20, x1 = run.at(-1)!.w.x + run.at(-1)!.w.w + 24;
+        const u = easeOut((t - cues[run[0].k] + 0.05) / 0.3);
+        if (u > 0) out.push(`<rect x="${f(W / 2 + x0)}" y="${f(top + y - head.size * 0.86)}" width="${f((x1 - x0) * u)}" height="${f(head.size * 1.16)}" rx="16" fill="${accent.main}"/>`);
+      }
+    }
+    head.words.forEach((w, k) => {
+      const a = show(k);
+      const fill = !whole && !strong.has(k) && strong.size ? th.dim : th.ink;
+      out.push(glyph(w.glyphs.d, W / 2 + w.x, top + w.y + (whole && s.kind === "hook" ? 0 : (1 - Math.min(1, a / 0.4)) * 26), head.size, fill, a));
     });
-    out.push("</g>");
     if (s.kind === "end" && handle) {
-      const a = easeOut((age - 0.5) / 0.6);
-      const y = top + text.height + 96;
-      out.push(glyph(handle.d, W / 2 - (handle.width * 46) / 200, y, 46, "#fff", ` opacity="${f3(a * 0.9)}"`));
-      out.push(`<rect x="${f1(W / 2 - 130 * a)}" y="${f1(y + 26)}" width="${f1(260 * a)}" height="5" rx="2.5" fill="${pal.accent[0]}"/>`);
+      const a = easeOut((age - 0.6) / 0.5);
+      const w = handle.width * 0.46 + 76;
+      const y = STAGE_Y + 350 + 340;
+      out.push(`<g opacity="${f(a)}"><rect x="${f(W / 2 - w / 2)}" y="${f(y - 46)}" width="${f(w)}" height="82" rx="41" fill="#fff" fill-opacity="0.1" stroke="#fff" stroke-opacity="0.25" stroke-width="2"/>${glyph(handle.d, W / 2 - (handle.width * 46) / 200, y + 11, 46, "#fff")}</g>`);
     }
     return out.join("");
   }
 
-  /** A little push in each time new words land: the picture never just sits there. */
-  function punch(i: number, t: number) {
-    let z = 0;
-    for (const c of scenes[i].captions.slice(1)) { const d = t - c.cues[0]; if (d > 0 && d < 0.8) z += 0.035 * Math.exp(-d * 6) * Math.min(1, d * 20); }
-    return 1 + z;
+  /** One line of captions with a marker that slides from word to word as they're said. */
+  function captions(i: number, t: number) {
+    const all = scenes[i].captions;
+    if (!all.length) return "";
+    const th = themes[i];
+    const from = (c: number) => (c ? all[c].cues[0] - 0.06 : land[i]);
+    let c = all.length - 1;
+    while (c > 0 && t < from(c)) c--;
+    const { text, cues } = all[c];
+    const enter = easeOut((t - from(c)) / 0.16);
+    const base = CAPTION_Y + (1 - enter) * 18;
+    let k = cues.length - 1;
+    while (k >= 0 && t < cues[k]) k--;
+    const out: string[] = [];
+    let lit = k;
+    const over = t > stations[i].say.end + 0.12;
+    if (k >= 0 && !over) {
+      const box = (w: Block["words"][number]) => [w.x - 16, w.w + 32];
+      const [x1, w1] = box(text.words[k]);
+      const [x0, w0] = k ? box(text.words[k - 1]) : [x1 + w1 * 0.2, w1 * 0.6];
+      const u = easeOut((t - cues[k]) / 0.13);
+      if (u < 0.6) lit = k - 1; // the word turns white once the marker is under it
+      out.push(`<rect x="${f(W / 2 + x0 + (x1 - x0) * u)}" y="${f(base - text.size * 0.92)}" width="${f(w0 + (w1 - w0) * u)}" height="${f(text.size * 1.3)}" rx="16" fill="${accent.main}"/>`);
+    }
+    text.words.forEach((w, n) => out.push(glyph(w.glyphs.d, W / 2 + w.x, base, text.size, n === lit && !over ? accent.text : n <= k || over ? th.ink : th.dim, enter)));
+    return out.join("");
   }
 
-  const DEFS = `<defs>
-<linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${pal.accent[0]}"/><stop offset="1" stop-color="${pal.accent[1]}"/></linearGradient>
-<linearGradient id="accentB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="${pal.accent[1]}"/></linearGradient>
-<linearGradient id="accentText" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${pal.accent[0]}"/><stop offset="1" stop-color="${pal.accent[1]}"/></linearGradient>
-<linearGradient id="accentU" gradientUnits="userSpaceOnUse" x1="0" y1="960" x2="0" y2="1060"><stop offset="0" stop-color="${pal.accent[0]}"/><stop offset="1" stop-color="${pal.accent[1]}"/></linearGradient>
-<linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.24"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.07"/><stop offset="1" stop-color="#fff" stop-opacity="0.14"/></linearGradient>
-<linearGradient id="edge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.75"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.08"/><stop offset="1" stop-color="#fff" stop-opacity="0.4"/></linearGradient>
-<radialGradient id="shine"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-<linearGradient id="floor" gradientUnits="userSpaceOnUse" x1="0" y1="1500" x2="0" y2="1920"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0.12"/></linearGradient>
-<linearGradient id="streak"><stop offset="0" stop-color="${pal.accent[0]}" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.8"/><stop offset="1" stop-color="${pal.accent[0]}" stop-opacity="0"/></linearGradient>
-</defs>`;
+  // The moment each scene makes its point.
+  const pays = stations.map((s, i) => {
+    const { show, strong, cues } = scenes[i];
+    if (s.kind !== "beat" || !show) return strong.size ? cues[Math.max(...strong)] : s.say.start + (s.say.end - s.say.start) * 0.6;
+    return Math.min(land[i] + moments(show, s.say.end - land[i]).pay, s.end - 0.5);
+  });
+  /** The camera drifts in while a line is said, leans in when it makes its point, and is back before the next. */
+  function camera(i: number, t: number) {
+    const leave = i < last ? 1 - easeInOut((t - (land[i + 1] - HOP)) / (HOP * 0.8)) : 1;
+    const { show } = scenes[i];
+    const lean = easeInOut((t - pays[i]) / 0.55);
+    const at_ = show && stations[i].kind === "beat" ? focus(show) : { x: 0, y: 0 };
+    const zoom = 1 + (0.012 * Math.min(3, t - land[i]) + 0.075 * lean) * leave;
+    const y0 = STAGE_Y + (stations[i].kind === "beat" ? 0 : 350);
+    // Sideways it only hints at the focus: the pictures already fill the width.
+    const fx = W / 2 + at_.x * 0.2, fy = y0 + at_.y * SHOW_SCALE;
+    const pull = 0.1 * lean * leave;
+    return `translate(${f(fx * (1 - zoom))} ${f(fy * (1 - zoom) - at_.y * pull)}) scale(${zoom.toFixed(4)})`;
+  }
 
-  const LEAVE = 0.3;
+  // The host lives in every scene, and hops to its next spot so that it lands on the beat.
+  const spots = stations.map((s, i) => {
+    const show = scenes[i].show;
+    const p = show ? perch(show) : { x: 0, y: 210, look: 0 };
+    return { p: [W / 2 + p.x * SHOW_SCALE, STAGE_Y + (s.kind === "beat" ? 0 : 350) + p.y * SHOW_SCALE, 0] as Vec3, look: p.look, scale: skit && s.kind === "end" ? 2.6 : show && show.type !== "icon" && show.type !== "cards" && show.type !== "versus" ? 1.12 : 1.4 };
+  });
+  function host(i: number, t: number) {
+    const next = i < last && !(skit && stations[i + 1].kind === "beat") ? (t - (land[i + 1] - HOP)) / HOP : 0;
+    const a = spots[i];
+    const mood = spec.scenes[i - 1]?.show?.tone ?? "neutral";
+    const pose: Pose = { x: a.p[0], y: a.p[1], scale: a.scale, t, who: hostLook, talk: levelAt(i, t), mood, look: a.look, ...(skit && stations[i].kind === "end" ? { who: cast[speaker[i]].look } : {}) };
+    if (next > 0) {
+      const b = spots[i + 1];
+      const u = easeInOut(next);
+      const p = flight(u, a.p, b.p, { height: 210, side: 0 });
+      Object.assign(pose, { x: p[0], y: p[1], scale: a.scale + (b.scale - a.scale) * u, air: Math.sin(Math.PI * u), tilt: Math.sin(Math.PI * u) * Math.sign(b.p[0] - a.p[0] || 1) * 14, talk: 0 });
+    } else {
+      // A squash on landing, and a small bounce whenever it stresses a word.
+      const since = t - land[i];
+      if (i && since < 0.35) pose.scale *= 1 - 0.1 * Math.exp(-since * 12) * Math.cos(since * 30);
+      pose.y -= Math.max(0, pose.talk - 0.6) * 16;
+      const react = t - pays[i];
+      if (react > 0 && react < 0.4) pose.y -= Math.sin((react / 0.4) * Math.PI) * 26;
+      pose.react = react;
+    }
+    return mascot(pose);
+  }
+
+  /** A skit's two characters. Whoever talks steps up, with what they're talking about above them. */
+  function duo(i: number, t: number) {
+    const s = stations[i];
+    const since = t - land[i];
+    const out: string[] = [];
+    for (const [who, person] of cast.entries()) {
+      const active = speaker[i] === who;
+      const was = i > 1 && speaker[i - 1] === who;
+      const u = easeInOut(since / 0.3);
+      const on = active ? (was ? 1 : u) : was ? 1 - u : 0;
+      const dir = who ? -1 : 1;
+      const x = W / 2 - dir * 245 + dir * on * 24;
+      const enter = i === 1 ? pop(since - who * 0.12) : 1;
+      const talk = active ? levelAt(i, t) : 0;
+      out.push(`<ellipse cx="${f(x)}" cy="1254" rx="${f(120 + on * 20)}" ry="16" fill="#000" opacity="0.1"/>`);
+      if (enter > 0) out.push(mascot({ x, y: 1250 - Math.max(0, talk - 0.5) * 24, scale: (2.15 + on * 0.45) * enter, t: t + who * 0.7, talk, mood: active ? "neutral" : talkedAt(i), look: dir, who: person.look, tilt: active ? Math.sin(t * 6) * talk * 4 : 0 }));
+      const label = scenes[speaker.indexOf(who, 1)].label;
+      if (label) {
+        const w = label.width * 0.4 + 60;
+        out.push(`<g opacity="${f(clamp(enter) * (0.5 + 0.5 * on))}"><rect x="${f(x - w / 2)}" y="1276" width="${f(w)}" height="64" rx="32" fill="${on > 0.5 ? PAPER.ink : "#cfcdc4"}"/>${glyph(label.d, x - (label.width * 40) / 200, 1322, 40, "#fff")}</g>`);
+      }
+      if (active) {
+        const p = pop(since - 0.05);
+        const cx = x + dir * 70, cy = 555 + Math.sin(t * 1.7) * 8;
+        if (p > 0) {
+          for (const [k, r] of [16, 26].entries()) out.push(`<circle cx="${f(x + dir * (104 - k * 10))}" cy="${f(806 - k * 44)}" r="${f(r * Math.min(1, p))}" fill="#fff" stroke="#000" stroke-opacity="0.07" stroke-width="2"/>`);
+          out.push(`<g transform="translate(${f(cx)} ${f(cy)}) rotate(${f(dir * -3)}) scale(${f(p)})">${card(PAPER, -165, -155, 330, 310, 64)}${badge(ICONS[s.icon] ?? ICONS.sparkle, 0, 0, 200, who ? PAPER.ink : accent.main)}</g>`);
+        }
+      }
+    }
+    return out.join("");
+  }
+  /** The listener looks worried once the other one has got going. */
+  const talkedAt = (i: number): Pose["mood"] => (i % 2 ? "neutral" : "bad");
+
+  const svgAt = (frame: number) => {
+    const t = frame / FPS;
+    const i = at(t);
+    const s = stations[i];
+    const age = t - land[i];
+    const talkOn = skit && s.kind === "beat" && stations[i + 1].kind === "beat";
+    // Scenes lift away just before the beat; a conversation keeps its stage.
+    const gone = i === last || talkOn ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
+    const fade = `opacity="${f(1 - gone)}"`;
+    const out = [backdrop(themes[i], t)];
+    if (skit && s.kind === "beat") {
+      // The camera swings gently to whoever is talking, and closer on the last line before the twist.
+      const side = (k: number) => (stations[k]?.kind === "beat" ? (speaker[k] ? 1 : -1) : 0);
+      const u = easeInOut(age / 0.45);
+      const x = side(i - 1) + (side(i) - side(i - 1)) * u;
+      const close = (k: number) => (stations[k]?.kind !== "beat" ? 0.02 : stations[k + 1]?.kind === "end" ? 0.1 : 0.05);
+      const zoom = 1 + close(i - 1) + (close(i) - close(i - 1)) * u;
+      const fx = W / 2 + x * 90;
+      out.push(`<g ${fade}><g transform="translate(${f(fx * (1 - zoom) - x * 14)} ${f(980 * (1 - zoom))}) scale(${zoom.toFixed(4)})">${duo(i, t)}</g>${captions(i, t)}</g>`);
+    } else {
+      const { show } = scenes[i];
+      const y = STAGE_Y + (s.kind === "beat" ? 0 : 350) + Math.sin(t * 1.4) * 5 - gone * 70;
+      const cam = camera(i, t);
+      out.push(`<g ${fade}>${headline(i, t)}`);
+      if (show) out.push(`<g transform="${cam}">`,`<g transform="translate(${W / 2} ${f(y)}) scale(${f(SHOW_SCALE * (1 - gone * 0.08))})">${drawShow(show, { age: i ? age : age + 1, hold: s.say.end - land[i], th: themes[i], accent })}</g></g>`);
+      out.push(captions(i, t), "</g>", `<g transform="${cam}">${host(i, t)}</g>`);
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">${out.join("")}</svg>`;
+  };
+
   const rgb = (hex: string) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
-  const [bgTop, bgBottom, glow0, glow1, haloColor] = [...pal.bg, ...pal.glow, pal.accent[1]].map(rgb);
-  const levelAt = (i: number, t: number) => loud?.[i]?.[Math.round((t - stations[i].say.start) * FPS)] ?? 0;
-
+  const glow = rgb(accent.glow);
+  const paint = (th: Theme, x: number, y: number, t: number): number[] => {
+    if (th === PAPER) {
+      // Paper under a lamp: brighter at the top, a touch darker at the edges.
+      const d = Math.hypot((x - W / 2) / 900, (y - 60) / 900);
+      const edge = Math.max(0, Math.hypot((x - W / 2) / W, (y - H / 2) / H) - 0.45) * 26;
+      const k = Math.max(0, 1 - d) * 16;
+      return [236 + k - edge, 235 + k - edge, 229 + k * 1.3 - edge];
+    }
+    const d = Math.hypot((x - W / 2) / (640 + 30 * Math.sin(t)), (y - 1020) / 520);
+    const k = Math.max(0, 1 - d) ** 1.6 * 0.75;
+    return [11, 11, 13].map((c, n) => c + (glow[n] - c) * k);
+  };
   const glowAt = (frame: number) => {
     const t = frame / FPS;
-    const i = Math.max(0, land.findLastIndex((l) => t >= l));
-    const inn = i ? pop(t - land[i]) : 1;
-    const lights = [glow0, glow1, glow0].map((color, k) => {
-      const a = t * (0.32 + k * 0.09) + k * 2.1 + opts.seed;
-      return { color, x: W / 2 + Math.cos(a) * 430, y: H * (0.24 + k * 0.28) + Math.sin(a * 0.8) * 260, r: [760, 700, 560][k], core: 0.5, mid: 0.17 };
-    });
-    // The hero's halo swells with the voice.
-    lights.push({ color: haloColor, x: home(i)[0], y: HERO_Y, r: Math.max(1, (450 + levelAt(i, t) * 100) * inn), core: 0.38, mid: 0.1 });
-    const out = new Uint8Array(GLOW_W * GLOW_H * 3);
+    const i = at(t);
     const cell = W / GLOW_W;
+    // A new theme opens like an iris from where the host lands.
+    const age = t - land[i];
+    const wipe = i && themes[i] !== themes[i - 1] && age < 0.4;
+    const radius = easeInOut((age + 0.08) / 0.48) * 1900;
+    const [cx, cy] = spots[i].p;
+    const out = new Uint8Array(GLOW_W * GLOW_H * 3);
     for (let y = 0, o = 0; y < GLOW_H; y++) {
       for (let x = 0; x < GLOW_W; x++, o += 3) {
-        const v = y / (GLOW_H - 1);
-        let [r, g, b] = bgTop.map((c, k) => c + (bgBottom[k] - c) * v);
-        for (const l of lights) {
-          const d = Math.hypot((x + 0.5) * cell - l.x, (y + 0.5) * cell - l.y) / l.r;
-          if (d >= 1) continue;
-          const a = d < 0.5 ? l.core + (l.mid - l.core) * d * 2 : l.mid * (2 - d * 2);
-          r += (l.color[0] - r) * a; g += (l.color[1] - g) * a; b += (l.color[2] - b) * a;
+        const px = (x + 0.5) * cell, py = (y + 0.5) * cell;
+        let c = paint(themes[i], px, py, t);
+        if (wipe) {
+          const m = clamp((radius - Math.hypot(px - cx, py - cy)) / 40);
+          if (m < 1) { const b = paint(themes[i - 1], px, py, t); c = c.map((v, n) => b[n] + (v - b[n]) * m); }
         }
-        out[o] = r + 0.5; out[o + 1] = g + 0.5; out[o + 2] = b + 0.5;
+        out[o] = c[0] + 0.5; out[o + 1] = c[1] + 0.5; out[o + 2] = c[2] + 0.5;
       }
     }
     return out;
   };
-  const svgAt = (frame: number) => {
-    const t = frame / FPS;
-    let travel = 0;
-    for (let i = 1; i < stations.length; i++) travel += easeInOut((t - land[i] + LEAVE) / 0.75);
-    const out = [background(t, travel)];
-    stations.forEach((s, i) => {
-      const last = i === stations.length - 1;
-      if (t < land[i] || (!last && t >= land[i + 1])) return;
-      const talk = skit && s.kind === "beat";
-      const nextTalks = talk && stations[i + 1].kind === "beat";
-      const gone = last ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
-      const age = t - land[i];
-      const level = levelAt(i, t);
-      const drift = (1 + 0.012 * age) * punch(i, t);
-      if (talk) {
-        // Turns in a conversation share the stage, so only the words change.
-        out.push(`<g opacity="${f3(nextTalks ? 1 : 1 - gone)}" transform="translate(${W / 2} 900) scale(${f3(punch(i, t) * (nextTalks ? 1 : 1 + gone * 0.4))}) translate(${-W / 2} -900)">${stage(i, t, level)}</g>`);
-        out.push(`<g opacity="${f3(1 - gone)}">${words(i, t)}</g>`);
-        return;
-      }
-      // Scenes hand over differently each time: through the lens, sideways, or up.
-      const [inX, inY, inZ] = [[0, 0, 0.72], [W * 0.7, 0, 0.95], [0, 520, 0.95], [-W * 0.7, 0, 0.95]][i % 4];
-      const [outX, outY, outZ] = last ? [0, 0, 1] : [[0, 0, 1.6], [-W * 0.7, 0, 1], [0, -520, 1], [W * 0.7, 0, 1]][(i + 1) % 4];
-      const come = i ? 1 - easeOut(age / 0.5) : 0;
-      const zoom = (1 + (inZ - 1) * come) * (1 + (outZ - 1) * gone) * drift;
-      out.push(`<g opacity="${f3((1 - gone) * (i ? clamp(age / 0.12) : 1))}" transform="translate(${f1(W / 2 + inX * come + outX * gone)} ${f1(900 + inY * come + outY * gone)}) scale(${f3(zoom)}) translate(${-W / 2} -900)">${hero(i, t, level)}${scenes[i].show ? "" : wave(i, t)}${words(i, t)}</g>`);
+  const cues: Cue[] = [];
+  stations.forEach((s, i) => {
+    const { show } = scenes[i];
+    if (i) cues.push({ at: land[i], sound: skit && s.kind === "beat" ? "pop" : "hop" });
+    if (s.kind !== "beat" || !show) return;
+    const { at: times } = moments(show, s.say.end - land[i]);
+    const sound = SOUNDS[show.type];
+    times.forEach((k, n) => {
+      if (!sound || land[i] + k > s.end - 0.1) return;
+      // A typed line is a few key presses, one per word.
+      for (let w = 0; w < (sound === "key" ? show.lines[n].words.length * 2 : 1); w++) cues.push({ at: land[i] + k + 0.05 + w * 0.05, sound });
     });
-    // One light leaves this scene and lands exactly on the next one's beat, with a flash.
-    for (let i = 1; i < stations.length; i++) {
-      // Only between plain icon scenes: anywhere else it would fly across words, or interrupt a conversation.
-      const plain = (k: number) => !scenes[k].show && !(skit && stations[k].kind === "beat");
-      if (!plain(i - 1) && !plain(i)) continue;
-      const u = (t - (land[i] - 0.45)) / 0.45;
-      if (u >= 0 && u < 1 && plain(i - 1)) {
-        for (let k = 9; k >= 0; k--) {
-          const p = flight(clamp(easeInOut(u) - k * 0.03), home(i - 1), home(i), { height: 60, side: i % 2 ? 330 : -330 });
-          out.push(`<circle cx="${f1(p[0])}" cy="${f1(p[1])}" r="${f1(26 - k * 2.2)}" fill="${k ? pal.accent[0] : "#fff"}" opacity="${f3((1 - k * 0.095) * clamp(u * 5))}"/>`);
-        }
-      }
-      const after = t - land[i];
-      if (after >= 0 && after < 0.35) out.push(`<ellipse cx="${W / 2}" cy="${HERO_Y}" rx="${f1(500 + after * 1500)}" ry="${f1(16 * (1 - after / 0.35) + 0.5)}" fill="url(#streak)" opacity="${f3(1 - after / 0.35)}"/>`);
-    }
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">${DEFS}${out.join("")}</svg>`;
-  };
-  return { stations, seconds, frames: Math.round(seconds * FPS), svgAt, glowAt };
+    if (show.tone !== "neutral") cues.push({ at: pays[i] + 0.1, sound: show.tone });
+  });
+  return { stations, seconds, frames: Math.round(seconds * FPS), cues, svgAt, glowAt };
 }
 
 const RESVG = { font: { loadSystemFonts: false } } as const;
@@ -373,7 +348,7 @@ export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: 
     const mp4 = path.join(dir, "v.mp4");
     const png = path.join(dir, "p.png");
     await writeFile(glow, Buffer.concat(Array.from({ length: scene.frames }, (_, f) => scene.glowAt(f))));
-    await writeFile(music, soundtrack(scene.stations, scene.seconds, opts.seed));
+    await writeFile(music, soundtrack(scene.stations, scene.seconds, opts.seed, scene.cues));
     if (opts.voice) await writeFile(speech, voiceTrack(scene.stations, scene.seconds, opts.voice));
     const ff = spawn(bin, [
       "-y", "-loglevel", "error",

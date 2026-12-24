@@ -17,6 +17,7 @@ import { storePng, storeFile } from "../assets/store";
 import type { Variant, SourceRef, AssetSpec } from "../db/schema";
 import { tweetLength, MAX_TWEET } from "./length";
 import { log } from "../log";
+import { clip } from "../text";
 
 export type TopicPlan = {
   pillar: string;
@@ -343,6 +344,13 @@ export async function finishDraft(draftId: number) {
     if (v.asset.kind === "reel") {
       try {
         const { renderReel } = await import("../video/render");
+        // `source` shows the article itself: its real site and headline, never the model's retelling.
+        const cited = d.sources[0];
+        for (const sc of v.asset.scenes) {
+          if (sc.show?.type !== "source") continue;
+          if (cited) sc.show.items = [domainOf(cited.url) ?? "source", clip(cited.title, 90)];
+          else delete sc.show;
+        }
         const { speak } = await import("../video/voice");
         const voice = await speak(v.asset);
         v.voiceless = !voice;
