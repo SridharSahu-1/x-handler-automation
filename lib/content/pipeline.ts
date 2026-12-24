@@ -339,7 +339,35 @@ export async function polishDraft(draftId: number) {
   }
 }
 
-/** Stage 5: best variant first, source link, images, hand over for approval. */
+/** Stage 5, reels only: records the voice. Its own step, because takes are slow and so is drawing the video. Never fails a draft. */
+export async function voiceDraft(draftId: number) {
+  const d = await loadDraft(draftId);
+  const best = [...d.variants].sort((a, b) => rank(b) - rank(a))[0];
+  if (best?.asset?.kind !== "reel" || best.voice !== undefined) return;
+  let voice: Variant["voice"] = null;
+  try {
+    const { speak, packVoice } = await import("../video/voice");
+    const said = await speak(best.asset);
+    if (said) {
+      const { bytes, lengths } = packVoice(said);
+      voice = { url: await storeFile(bytes, `reel-${draftId}.wav`, "audio/wav"), rate: said.rate, lengths };
+    }
+  } catch (e) {
+    await log("voice", `no voice for draft ${draftId}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`, { level: "warn" });
+  }
+  const variants = d.variants.map((v) => (v === best ? { ...v, voice } : v));
+  await db().update(schema.drafts).set({ variants, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
+}
+
+async function recordedVoice(v: Variant) {
+  if (!v.voice) return null;
+  const res = await fetch(v.voice.url, { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`voice file: HTTP ${res.status}`);
+  const { unpackVoice } = await import("../video/voice");
+  return unpackVoice(new Uint8Array(await res.arrayBuffer()), v.voice.lengths);
+}
+
+/** Stage 6: best variant first, source link, images, hand over for approval. */
 export async function finishDraft(draftId: number) {
   const d = await loadDraft(draftId);
   const s = await getSettings();
@@ -368,11 +396,9 @@ export async function finishDraft(draftId: number) {
           if (cited) sc.show.items = [domainOf(cited.url) ?? "source", clip(cited.title, 90)];
           else delete sc.show;
         }
-        const { speak } = await import("../video/voice");
-        const { findPhotos } = await import("../video/photos");
-        const [voice, photos] = await Promise.all([speak(v.asset), findPhotos(v.asset)]);
+        const voice = await recordedVoice(v);
         v.voiceless = !voice;
-        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, photos });
+        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice });
         v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
         v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
         await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${voice ? "with voice" : "music only"}`);
@@ -411,6 +437,7 @@ export async function buildDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
     const count = await writeDraft(draftId);
     for (let i = 0; i < count; i++) await reviewVariant(draftId, i);
     await polishDraft(draftId);
+    await voiceDraft(draftId);
     return await finishDraft(draftId);
   } catch (e) {
     await failDraft(draftId, e);

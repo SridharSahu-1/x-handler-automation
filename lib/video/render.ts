@@ -4,16 +4,16 @@ import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { renderAsync } from "@resvg/resvg-js";
-import ffmpegStatic from "ffmpeg-static";
 import type { ReelSpec } from "../db/schema";
 import { beatFrame, flight, type Vec3 } from "./astra-motion.mjs";
 import { soundtrack, voiceTrack, type Cue } from "./audio";
 import { castOf, hostOf } from "./cast";
 import { ICONS } from "./icons";
 import { ACCENTS, badge, card, clamp, easeInOut, easeOut, f, glyph, INK, PAPER, pop, type Theme } from "./look";
-import { mascot, type Pose } from "./mascot";
+import { loadCharacters, mascot, type Pose } from "./mascot";
 import { BPM, captionChunks, emphasised, FPS, stat, timeline, wordCues, type Station } from "./script";
-import type { Photos } from "./photos";
+import { ffmpegPath } from "./pictures";
+import { beatPulse, filmSet, loadSet, setOf, type SetName, type View } from "./sets";
 import { drawShow, focus, moments, perch, prepareShow } from "./shows";
 import { layout, outline, type Block } from "./type";
 import { envelope, type Voice } from "./voice";
@@ -30,25 +30,23 @@ const STAGE_Y = 865;
 const CAPTION_Y = 1480;
 /** The pictures are designed 860-900 wide; this fills the frame a little more. */
 const SHOW_SCALE = 1.03;
-/** The backdrop is drawn at this size and scaled up: it's all soft light, and costs most of the CPU at full size. */
-const GLOW_W = 90;
-const GLOW_H = 160;
 /** How long a scene takes to clear out before the next one's beat. */
 const LEAVE = 0.2;
 const HOP = 0.42;
 /** What a part of each picture sounds like as it arrives. */
-const SOUNDS: Record<string, Cue["sound"] | undefined> = { photo: "swipe", alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop" };
+const SOUNDS: Record<string, Cue["sound"] | undefined> = { alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop" };
 
-export type Scene = { stations: Station[]; seconds: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The backdrop behind it: GLOW_W×GLOW_H RGB. */ glowAt: (frame: number) => Uint8Array };
+export type Scene = { stations: Station[]; seconds: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The moments to average into this frame: several while the picture is whipping past. */ samplesAt: (frame: number) => number[]; /** The 3D set behind it, and how the camera sees it. */ viewAt: (frame: number) => { set: SetName; view: View }; tint: number[] };
 
 /** Everything needed to draw any frame, in any order: each frame depends only on its own time. */
-export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null; photos?: Photos }): Promise<Scene> {
+export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null }): Promise<Scene> {
   const { voice } = opts;
   const { stations, seconds } = timeline(spec, voice?.lines.map((l) => l.length / voice.rate));
   const accent = ACCENTS[opts.seed % ACCENTS.length];
   const skit = spec.style === "skit";
   const hostLook = hostOf(spec);
   const { cast, speaker } = castOf(spec);
+  await loadCharacters([hostLook, ...cast.map((c) => c.look)]);
   const last = stations.length - 1;
   // Snapped to the beat's exact frame, so picture and sound land together.
   const land = stations.map((s) => beatFrame(s.start / (60 / BPM), BPM, FPS) / FPS);
@@ -58,7 +56,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const themes: Theme[] = [];
   stations.forEach((s, i) => {
     const beat = spec.scenes[i - 1];
-    themes.push(s.kind !== "beat" ? INK : skit ? PAPER : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
+    themes.push(s.kind !== "beat" ? INK : skit ? { ...PAPER, dim: "#7d7263" } : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
   });
 
   const scenes = await Promise.all(stations.map(async (s, i) => {
@@ -68,7 +66,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     if (s.kind !== "beat") {
       const strong = emphasised(words, s.kind === "hook" ? spec.hookEmphasis : spec.endEmphasis);
       const head = await layout(s.text, { width: 900, lines: 3, max: 116, min: 68, face: (k) => (strong.has(k) ? "serif" : "bold") });
-      return { head, strong, cues, captions: [], label: null, show: skit && s.kind === "end" ? null : await prepareShow(undefined, s.icon, null) };
+      return { head, strong, cues, captions: [], label: null, show: null };
     }
     let k = 0;
     const captions = await Promise.all(captionChunks(s.text).map(async (part) => {
@@ -79,22 +77,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const titleWords = beat.title?.trim().split(/\s+/).filter(Boolean) ?? [];
     const strong = emphasised(titleWords, beat.emphasis);
     const head = titleWords.length && !skit ? await layout(titleWords.join(" "), { width: 880, lines: 2, max: 84, min: 54, face: (n) => (strong.has(n) ? "serif" : "bold") }) : null;
-    return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text), opts.photos?.get(i - 1)) };
+    return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text)) };
   }));
   const handle = opts.handle ? await outline(`@${opts.handle}`) : null;
 
-  const rand = (i: number, k: number) => ((Math.imul(i * 7 + k + 1 + opts.seed * 31, 2654435761) >>> 0) % 1000) / 1000;
-  const slabs = Array.from({ length: 12 }, (_, i) => ({ x: rand(i, 1) * W, y: rand(i, 2) * H, w: 90 + rand(i, 3) * 130, z: 0.4 + rand(i, 4) }));
   const levelAt = (i: number, t: number) => loud?.[i]?.[Math.round((t - stations[i].say.start) * FPS)] ?? (t > stations[i].say.start && t < stations[i].say.end && !voice ? 0.35 + 0.3 * Math.sin(t * 17) : 0);
+  /** 1 while a line is being said, easing in and out: hands and head move with it. */
+  const speakingAt = (i: number, t: number) => { const { start, end } = stations[i].say; return easeInOut((t - start + 0.15) / 0.35) * (1 - easeInOut((t - end) / 0.4)); };
   const at = (t: number) => Math.max(0, land.findLastIndex((l) => t >= l));
-
-  function backdrop(th: Theme, t: number) {
-    if (th === PAPER) return `<path d="${Array.from({ length: 12 }, (_, k) => `M${k * 98 + 1} 0V${H}`).join("")}${Array.from({ length: 20 }, (_, k) => `M0 ${k * 98 + 20}H${W}`).join("")}" stroke="#000" stroke-opacity="0.028" stroke-width="2"/>`;
-    return slabs.map((s) => {
-      const y = (((s.y - t * 16 * s.z) % (H + 100)) + H + 100) % (H + 100) - 50;
-      return `<rect x="${f(s.x - s.w / 2)}" y="${f(y)}" width="${f(s.w)}" height="${f(s.w * 0.36)}" rx="10" fill="#fff" opacity="${f(0.01 + 0.013 * s.z)}"/>`;
-    }).join("");
-  }
 
   /** Headline words slide up out of nothing; the stressed ones are set in italics, or boxed when the headline is the whole scene. */
   function headline(i: number, t: number) {
@@ -129,7 +119,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     if (s.kind === "end" && handle) {
       const a = easeOut((age - 0.6) / 0.5);
       const w = handle.width * 0.46 + 76;
-      const y = STAGE_Y + 350 + 340;
+      const y = STAGE_Y + 350 + 425;
       out.push(`<g opacity="${f(a)}"><rect x="${f(W / 2 - w / 2)}" y="${f(y - 46)}" width="${f(w)}" height="82" rx="41" fill="#fff" fill-opacity="0.1" stroke="#fff" stroke-opacity="0.25" stroke-width="2"/>${glyph(handle.d, W / 2 - (handle.width * 46) / 200, y + 11, 46, "#fff")}</g>`);
     }
     return out.join("");
@@ -170,35 +160,57 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     return Math.min(land[i] + moments(show, s.say.end - land[i]).pay, s.end - 0.5);
   });
   /** The camera drifts in while a line is said, leans in when it makes its point, and is back before the next. */
-  function camera(i: number, t: number) {
+  function camera(i: number, t: number): View {
     const leave = i < last ? 1 - easeInOut((t - (land[i + 1] - HOP)) / (HOP * 0.8)) : 1;
     const { show } = scenes[i];
+    const beat = stations[i].kind === "beat";
     const lean = easeInOut((t - pays[i]) / 0.55);
-    const at_ = show && stations[i].kind === "beat" ? focus(show) : { x: 0, y: 0 };
-    const zoom = 1 + (0.012 * Math.min(3, t - land[i]) + 0.075 * lean) * leave;
-    const y0 = STAGE_Y + (stations[i].kind === "beat" ? 0 : 350);
+    const at_ = show && beat ? focus(show) : { x: 0, y: 0 };
+    // Shots alternate: push in, pull back, track sideways. The same move every time is what makes a video feel automatic.
+    const age = Math.min(5, t - land[i]);
+    const move = beat ? i % 3 : 0;
+    const drift = !beat ? 0.2 * (1 - easeOut(age / 1.5)) + 0.014 * age : move === 0 ? 0.018 * age : move === 1 ? 0.09 * (1 - easeOut(age / 2.6)) : 0.02;
+    const track = move === 2 ? (age - 1.6) * 16 * leave : !beat ? Math.sin(t * 0.6) * 10 : 0;
+    const zoom = 1 + (drift + 0.075 * lean) * leave;
+    const y0 = STAGE_Y + (beat ? 0 : 350);
     // Sideways it only hints at the focus: the pictures already fill the width.
-    const fx = W / 2 + at_.x * 0.2, fy = y0 + at_.y * SHOW_SCALE;
-    const pull = 0.1 * lean * leave;
-    return `translate(${f(fx * (1 - zoom))} ${f(fy * (1 - zoom) - at_.y * pull)}) scale(${zoom.toFixed(4)})`;
+    return { fx: W / 2 + at_.x * 0.2, fy: y0 + at_.y * SHOW_SCALE, zoom, dx: track, dy: -at_.y * 0.1 * lean * leave, slide: 0, pulse: 1 };
+  }
+  const through = (v: View) => `translate(${f(v.fx * (1 - v.zoom) + v.dx)} ${f(v.fy * (1 - v.zoom) + v.dy)}) scale(${v.zoom.toFixed(4)})`;
+  /** In a skit the camera swings to whoever is talking, and closer on the last line before the twist. */
+  function skitCamera(i: number, t: number): View {
+    const side = (k: number) => (stations[k]?.kind === "beat" ? (speaker[k] ? 1 : -1) : 0);
+    const u = easeInOut((t - land[i]) / 0.6);
+    const x = side(i - 1) + (side(i) - side(i - 1)) * u;
+    const close = (k: number) => (stations[k]?.kind !== "beat" ? 0 : stations[k + 1]?.kind === "end" ? 0.17 : 0.07 + (k % 2) * 0.03);
+    const zoom = 1 + close(i - 1) + (close(i) - close(i - 1)) * u + 0.012 * Math.min(4, t - land[i]);
+    return { fx: W / 2 + x * 60, fy: 1000, zoom, dx: -x * 46 + Math.sin(t * 0.7) * 5, dy: 0, slide: 0, pulse: 1 };
+  }
+  const room = setOf(cast.map((c) => c.look));
+  function viewAt(frame: number) {
+    const t = frame / FPS, i = at(t), talk = skit && stations[i].kind === "beat";
+    const view = talk ? skitCamera(i, t) : camera(i, t);
+    const set: SetName = stations[i].kind !== "beat" ? "stage" : talk ? room : themes[i] === PAPER ? "day" : "night";
+    // The neon breathes with the music.
+    return { set, view: { ...view, slide: whip(i, t), pulse: beatPulse(t % (120 / BPM)) } };
   }
 
   // The host lives in every scene, and hops to its next spot so that it lands on the beat.
   const spots = stations.map((s, i) => {
     const show = scenes[i].show;
-    const p = show ? perch(show) : { x: 0, y: 210, look: 0 };
-    return { p: [W / 2 + p.x * SHOW_SCALE, STAGE_Y + (s.kind === "beat" ? 0 : 350) + p.y * SHOW_SCALE, 0] as Vec3, look: p.look, scale: skit && s.kind === "end" ? 2.6 : show && show.type !== "icon" && show.type !== "cards" && show.type !== "versus" ? 1.12 : 1.4 };
+    const p = show ? perch(show) : { x: 0, y: 270, look: 0 };
+    return { p: [W / 2 + p.x * SHOW_SCALE, STAGE_Y + (s.kind === "beat" ? 0 : 350) + p.y * SHOW_SCALE, 0] as Vec3, look: p.look, scale: s.kind !== "beat" ? 3.1 : show && show.type !== "icon" && show.type !== "cards" && show.type !== "versus" ? 1.38 : 1.6 };
   });
   function host(i: number, t: number) {
     const next = i < last && !(skit && stations[i + 1].kind === "beat") ? (t - (land[i + 1] - HOP)) / HOP : 0;
     const a = spots[i];
     const mood = spec.scenes[i - 1]?.show?.tone ?? "neutral";
-    const pose: Pose = { x: a.p[0], y: a.p[1], scale: a.scale, t, who: hostLook, talk: levelAt(i, t), mood, look: a.look, ...(skit && stations[i].kind === "end" ? { who: cast[speaker[i]].look } : {}) };
+    const pose: Pose = { x: a.p[0], y: a.p[1], scale: a.scale, t, who: hostLook, talk: levelAt(i, t), speaking: speakingAt(i, t), mood, look: a.look, ...(skit && stations[i].kind === "end" ? { who: cast[speaker[i]].look } : {}) };
     if (next > 0) {
       const b = spots[i + 1];
       const u = easeInOut(next);
       const p = flight(u, a.p, b.p, { height: 210, side: 0 });
-      Object.assign(pose, { x: p[0], y: p[1], scale: a.scale + (b.scale - a.scale) * u, air: Math.sin(Math.PI * u), tilt: Math.sin(Math.PI * u) * Math.sign(b.p[0] - a.p[0] || 1) * 14, talk: 0 });
+      Object.assign(pose, { x: p[0], y: p[1], scale: a.scale + (b.scale - a.scale) * u, air: Math.sin(Math.PI * u), tilt: Math.sin(Math.PI * u) * Math.sign(b.p[0] - a.p[0] || 1) * 14, talk: 0, speaking: 0, look: a.look + (b.look - a.look) * u });
     } else {
       // A squash on landing, and a small bounce whenever it stresses a word.
       const since = t - land[i];
@@ -225,26 +237,41 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
       const x = W / 2 - dir * 245 + dir * on * 24;
       const enter = i === 1 ? pop(since - who * 0.12) : 1;
       const talk = active ? levelAt(i, t) : 0;
-      out.push(`<ellipse cx="${f(x)}" cy="1254" rx="${f(120 + on * 20)}" ry="16" fill="#000" opacity="0.1"/>`);
-      if (enter > 0) out.push(mascot({ x, y: 1250 - Math.max(0, talk - 0.5) * 24, scale: (2.15 + on * 0.45) * enter, t: t + who * 0.7, talk, mood: active ? "neutral" : talkedAt(i), look: dir, who: person.look, tilt: active ? Math.sin(t * 6) * talk * 4 : 0 }));
+      if (enter > 0) out.push(mascot({ x, y: 1250 - Math.max(0, talk - 0.5) * 24, scale: (2.3 + on * 0.35) * enter, t: t + who * 0.7, talk, mood: active ? "neutral" : talkedAt(i), speaking: on * speakingAt(i, t), look: dir, react: active && stations[i + 1]?.kind === "end" ? t - pays[i] : undefined, who: person.look, tilt: active ? Math.sin(t * 6) * talk * 4 : 0 }));
       const label = scenes[speaker.indexOf(who, 1)].label;
       if (label) {
         const w = label.width * 0.4 + 60;
-        out.push(`<g opacity="${f(clamp(enter) * (0.5 + 0.5 * on))}"><rect x="${f(x - w / 2)}" y="1276" width="${f(w)}" height="64" rx="32" fill="${on > 0.5 ? PAPER.ink : "#cfcdc4"}"/>${glyph(label.d, x - (label.width * 40) / 200, 1322, 40, "#fff")}</g>`);
+        out.push(`<g opacity="${f(clamp(enter) * (0.75 + 0.25 * on))}"><rect x="${f(x - w / 2)}" y="1276" width="${f(w)}" height="64" rx="32" fill="${on > 0.5 ? PAPER.ink : "#8f8d99"}"/>${glyph(label.d, x - (label.width * 40) / 200, 1322, 40, "#fff")}</g>`);
       }
       if (active) {
         const p = pop(since - 0.05);
-        const cx = x + dir * 70, cy = 555 + Math.sin(t * 1.7) * 8;
+        const cx = x + dir * 40, cy = 540 + Math.sin(t * 1.7) * 8;
         if (p > 0) {
-          for (const [k, r] of [16, 26].entries()) out.push(`<circle cx="${f(x + dir * (104 - k * 10))}" cy="${f(806 - k * 44)}" r="${f(r * Math.min(1, p))}" fill="#fff" stroke="#000" stroke-opacity="0.07" stroke-width="2"/>`);
           out.push(`<g transform="translate(${f(cx)} ${f(cy)}) rotate(${f(dir * -3)}) scale(${f(p)})">${card(PAPER, -165, -155, 330, 310, 64)}${badge(ICONS[s.icon] ?? ICONS.sparkle, 0, 0, 200, who ? PAPER.ink : accent.main)}</g>`);
         }
       }
     }
     return out.join("");
   }
-  /** The listener looks worried once the other one has got going. */
-  const talkedAt = (i: number): Pose["mood"] => (i % 2 ? "neutral" : "bad");
+  /** The listener only looks caught out by the last line. */
+  const talkedAt = (i: number): Pose["mood"] => (stations[i + 1]?.kind === "end" ? "bad" : "neutral");
+
+  /** How far a scene has been whipped off screen, or still has to travel to arrive. */
+  const cutsAway = (i: number) => i < last && !(skit && stations[i].kind === "beat" && stations[i + 1].kind === "beat");
+  function whip(i: number, t: number) {
+    const dir = i % 2 ? -1 : 1;
+    const out = cutsAway(i) ? clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 3 : 0;
+    const into = i && cutsAway(i - 1) ? (1 - clamp((t - land[i]) / 0.3)) ** 3 : 0;
+    return -dir * out * 620 - dir * into * 420;
+  }
+  const samplesAt = (frame: number) => {
+    const t = frame / FPS;
+    const i = at(t);
+    const speed = Math.abs(whip(i, t + 0.4 / FPS) - whip(i, t - 0.4 / FPS));
+    const n = speed > 110 ? 9 : speed > 45 ? 5 : speed > 14 ? 3 : 1;
+    // Never across a cut: half of one scene averaged with half of the next is a smear, not a blur.
+    return Array.from({ length: n }, (_, k) => frame + (n > 1 ? ((k + 0.5) / n - 0.5) * 0.9 : 0)).filter((x) => at(x / FPS) === i);
+  };
 
   const svgAt = (frame: number) => {
     const t = frame / FPS;
@@ -254,21 +281,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const talkOn = skit && s.kind === "beat" && stations[i + 1].kind === "beat";
     // Scenes lift away just before the beat; a conversation keeps its stage.
     const gone = i === last || talkOn ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
-    const fade = `opacity="${f(1 - gone)}"`;
-    const out = [backdrop(themes[i], t)];
+    const fade = `opacity="${f(1 - gone * 0.7)}" transform="translate(${f(whip(i, t))} 0)"`;
+    const out: string[] = [];
     if (skit && s.kind === "beat") {
-      // The camera swings gently to whoever is talking, and closer on the last line before the twist.
-      const side = (k: number) => (stations[k]?.kind === "beat" ? (speaker[k] ? 1 : -1) : 0);
-      const u = easeInOut(age / 0.45);
-      const x = side(i - 1) + (side(i) - side(i - 1)) * u;
-      const close = (k: number) => (stations[k]?.kind !== "beat" ? 0.02 : stations[k + 1]?.kind === "end" ? 0.1 : 0.05);
-      const zoom = 1 + close(i - 1) + (close(i) - close(i - 1)) * u;
-      const fx = W / 2 + x * 90;
-      out.push(`<g ${fade}><g transform="translate(${f(fx * (1 - zoom) - x * 14)} ${f(980 * (1 - zoom))}) scale(${zoom.toFixed(4)})">${duo(i, t)}</g>${captions(i, t)}</g>`);
+      out.push(`<g ${fade}><g transform="${through(skitCamera(i, t))}">${duo(i, t)}</g>${captions(i, t)}</g>`);
     } else {
       const { show } = scenes[i];
-      const y = STAGE_Y + (s.kind === "beat" ? 0 : 350) + Math.sin(t * 1.4) * 5 - gone * 70;
-      const cam = camera(i, t);
+      const y = STAGE_Y + (s.kind === "beat" ? 0 : 350) + Math.sin(t * 1.4) * 5;
+      const cam = through(camera(i, t));
       out.push(`<g ${fade}>${headline(i, t)}`);
       if (show) out.push(`<g transform="${cam}">`,`<g transform="translate(${W / 2} ${f(y)}) scale(${f(SHOW_SCALE * (1 - gone * 0.08))})">${drawShow(show, { age: i ? age : age + 1, hold: s.say.end - land[i], th: themes[i], accent })}</g></g>`);
       out.push(captions(i, t), "</g>", `<g transform="${cam}">${host(i, t)}</g>`);
@@ -276,43 +296,6 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">${out.join("")}</svg>`;
   };
 
-  const rgb = (hex: string) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
-  const glow = rgb(accent.glow);
-  const paint = (th: Theme, x: number, y: number, t: number): number[] => {
-    if (th === PAPER) {
-      // Paper under a lamp: brighter at the top, a touch darker at the edges.
-      const d = Math.hypot((x - W / 2) / 900, (y - 60) / 900);
-      const edge = Math.max(0, Math.hypot((x - W / 2) / W, (y - H / 2) / H) - 0.45) * 26;
-      const k = Math.max(0, 1 - d) * 16;
-      return [236 + k - edge, 235 + k - edge, 229 + k * 1.3 - edge];
-    }
-    const d = Math.hypot((x - W / 2) / (640 + 30 * Math.sin(t)), (y - 1020) / 520);
-    const k = Math.max(0, 1 - d) ** 1.6 * 0.75;
-    return [11, 11, 13].map((c, n) => c + (glow[n] - c) * k);
-  };
-  const glowAt = (frame: number) => {
-    const t = frame / FPS;
-    const i = at(t);
-    const cell = W / GLOW_W;
-    // A new theme opens like an iris from where the host lands.
-    const age = t - land[i];
-    const wipe = i && themes[i] !== themes[i - 1] && age < 0.4;
-    const radius = easeInOut((age + 0.08) / 0.48) * 1900;
-    const [cx, cy] = spots[i].p;
-    const out = new Uint8Array(GLOW_W * GLOW_H * 3);
-    for (let y = 0, o = 0; y < GLOW_H; y++) {
-      for (let x = 0; x < GLOW_W; x++, o += 3) {
-        const px = (x + 0.5) * cell, py = (y + 0.5) * cell;
-        let c = paint(themes[i], px, py, t);
-        if (wipe) {
-          const m = clamp((radius - Math.hypot(px - cx, py - cy)) / 40);
-          if (m < 1) { const b = paint(themes[i - 1], px, py, t); c = c.map((v, n) => b[n] + (v - b[n]) * m); }
-        }
-        out[o] = c[0] + 0.5; out[o + 1] = c[1] + 0.5; out[o + 2] = c[2] + 0.5;
-      }
-    }
-    return out;
-  };
   const cues: Cue[] = [];
   stations.forEach((s, i) => {
     const { show } = scenes[i];
@@ -327,9 +310,37 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     });
     if (show.tone !== "neutral") cues.push({ at: pays[i] + 0.1, sound: show.tone });
   });
-  return { stations, seconds, frames: Math.round(seconds * FPS), cues, svgAt, glowAt };
+  const tint = [1, 3, 5].map((k) => parseInt(accent.main.slice(k, k + 2), 16));
+  return { stations, seconds, frames: Math.round(seconds * FPS), cues, svgAt, samplesAt, viewAt, tint };
 }
 
+type Places = Map<SetName, Awaited<ReturnType<typeof loadSet>>>;
+/** One finished frame: the drawing over its set. Several moments averaged, as in a camera's open shutter, when things move fast. */
+async function exposure(scene: Scene, places: Places, frame: number): Promise<Uint8Array> {
+  const moments_ = scene.samplesAt(frame);
+  const shots = await Promise.all(moments_.map((x) => renderAsync(scene.svgAt(x), RESVG)));
+  const n = shots.length;
+  const sum = n > 1 ? new Float32Array(OUT_W * OUT_H * 3) : new Uint8Array(OUT_W * OUT_H * 3);
+  for (const x of moments_) {
+    const { set, view } = scene.viewAt(x);
+    filmSet(sum, places.get(set)!, view, scene.tint, OUT_W, OUT_H);
+  }
+  const over = shots.map((s) => s.pixels);
+  const out = new Uint8Array(OUT_W * OUT_H * 3);
+  // The renderer's colours are already multiplied by their opacity.
+  for (let i = 0, o = 0; o < out.length; i += 4, o += 3) {
+    let r = 0, g = 0, b = 0, a = 0;
+    for (const p of over) { r += p[i]; g += p[i + 1]; b += p[i + 2]; a += p[i + 3]; }
+    const under = (1 - a / n / 255) / n;
+    out[o] = Math.min(255, r / n + sum[o] * under + 0.5);
+    out[o + 1] = Math.min(255, g / n + sum[o + 1] * under + 0.5);
+    out[o + 2] = Math.min(255, b / n + sum[o + 2] * under + 0.5);
+  }
+  return out;
+}
+
+/** Drawing should take no longer than this: the workflow step it runs in has 5 minutes. */
+const BUDGET_MS = 210_000;
 const RESVG = { font: { loadSystemFonts: false } } as const;
 
 // The music dips under the voice, and the result sits at the loudness phones and feeds expect.
@@ -337,27 +348,24 @@ const FINISH = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100[a]";
 const MIX = `[2:a]aresample=44100,highpass=f=70,acompressor=threshold=0.1:ratio=2.5:attack=8:release=120:makeup=1.6,asplit[say][key];[1:a]volume=0.55[m];[m][key]sidechaincompress=threshold=0.03:ratio=5:attack=20:release=350[duck];[say][duck]amix=inputs=2:normalize=0,${FINISH}`;
 
 /** Renders a reel to an H.264/AAC MP4 (9:16, 720×1280, 30 fps) plus a poster image. */
-export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null; photos?: Photos }): Promise<{ mp4: Uint8Array; poster: Uint8Array; seconds: number }> {
+export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null }): Promise<{ mp4: Uint8Array; poster: Uint8Array; seconds: number }> {
   const scene = await buildScene(spec, opts);
-  const bin = process.env.FFMPEG_PATH || ffmpegStatic;
-  if (!bin) throw new Error("ffmpeg isn't available on this platform (set FFMPEG_PATH)");
+  const bin = ffmpegPath();
+  const names = [...new Set(Array.from({ length: scene.frames }, (_, k) => scene.viewAt(k).set))];
+  const places: Places = new Map(await Promise.all(names.map(async (n) => [n, await loadSet(n)] as const)));
   const dir = await mkdtemp(path.join(tmpdir(), "reel-"));
   try {
     const music = path.join(dir, "m.wav");
     const speech = path.join(dir, "s.wav");
-    const glow = path.join(dir, "glow.rgb");
     const mp4 = path.join(dir, "v.mp4");
     const png = path.join(dir, "p.png");
-    await writeFile(glow, Buffer.concat(Array.from({ length: scene.frames }, (_, f) => scene.glowAt(f))));
     await writeFile(music, soundtrack(scene.stations, scene.seconds, opts.seed, scene.cues));
     if (opts.voice) await writeFile(speech, voiceTrack(scene.stations, scene.seconds, opts.voice));
     const ff = spawn(bin, [
       "-y", "-loglevel", "error",
-      "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${OUT_W}x${OUT_H}`, "-r", String(FPS), "-i", "pipe:0", "-i", music, ...(opts.voice ? ["-i", speech] : []),
-      "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${GLOW_W}x${GLOW_H}`, "-r", String(FPS), "-i", glow,
-      // (overlay must be format=rgb: its gbrp mode darkens every colour by 16.)
+      "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${OUT_W}x${OUT_H}`, "-r", String(FPS), "-i", "pipe:0", "-i", music, ...(opts.voice ? ["-i", speech] : []),
       // A little film grain: smooth dark gradients show ugly bands without it.
-      "-filter_complex", `[${opts.voice ? 3 : 2}:v]scale=${OUT_W}:${OUT_H}:flags=bicubic,format=gbrp[bg];[bg][0:v]overlay=format=rgb:alpha=premultiplied,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,noise=alls=3:allf=t[v];${opts.voice ? MIX : `[1:a]${FINISH}`}`,
+      "-filter_complex", `[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,noise=alls=3:allf=t[v];${opts.voice ? MIX : `[1:a]${FINISH}`}`,
       "-map", "[v]", "-map", "[a]",
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
       "-c:a", "aac", "-b:a", "160k", "-t", String(scene.seconds), "-movflags", "+faststart", mp4,
@@ -371,11 +379,19 @@ export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: 
     done.catch(() => {}); // surfaced by the await below; this only stops an early exit being "unhandled"
     ff.stdin.on("error", () => {}); // a broken pipe means ffmpeg died: `done` carries the reason
 
+    const began = Date.now();
     const width = Math.min(4, Math.max(2, availableParallelism()));
     for (let f = 0; f < scene.frames && ff.exitCode === null; f += width) {
-      const batch = await Promise.all(Array.from({ length: Math.min(width, scene.frames - f) }, (_, k) => renderAsync(scene.svgAt(f + k), RESVG)));
-      for (const img of batch) {
-        if (!ff.stdin.write(img.pixels)) await Promise.race([new Promise((r) => ff.stdin.once("drain", r)), done]);
+      // On a slow machine, 15 drawings a second beats running out of time and having no video.
+      const behind = f >= FPS && ((Date.now() - began) / f) * scene.frames > BUDGET_MS;
+      const drawn = new Map<number, Promise<Uint8Array>>();
+      const batch = await Promise.all(Array.from({ length: Math.min(width, scene.frames - f) }, (_, k) => {
+        const from = behind ? k - (k % 2) : k;
+        if (!drawn.has(from)) drawn.set(from, exposure(scene, places, f + from));
+        return drawn.get(from)!;
+      }));
+      for (const pixels of batch) {
+        if (!ff.stdin.write(pixels)) await Promise.race([new Promise((r) => ff.stdin.once("drain", r)), done]);
       }
     }
     ff.stdin.end();

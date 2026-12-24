@@ -92,18 +92,29 @@ export function soundtrack(stations: Station[], seconds: number, seed: number, c
   return wav(mix, RATE);
 }
 
+/** Average level of the parts where someone is speaking. */
+function loudness(clip: Float32Array): number {
+  let sum = 0, n = 0;
+  for (const x of clip) if (Math.abs(x) > 0.02) { sum += x * x; n++; }
+  return n ? Math.sqrt(sum / n) : 0;
+}
+
 /** The voice clips laid at the moment each scene says its line, as one track. */
 export function voiceTrack(stations: Station[], seconds: number, voice: Voice): Uint8Array {
   const out = new Float32Array(Math.ceil(seconds * voice.rate));
   const edge = Math.round(0.008 * voice.rate); // 8 ms fades: cuts never click
+  // The model drifts louder and softer between lines: each is brought to the loudness of the middle one.
+  const levels = voice.lines.map(loudness);
+  const middle = [...levels].sort((a, b) => a - b)[levels.length >> 1];
   voice.lines.forEach((clip, i) => {
+    const gain = levels[i] ? Math.min(2, Math.max(0.5, middle / levels[i])) : 1;
     const from = Math.round(stations[i].say.start * voice.rate);
-    for (let k = 0; k < clip.length && from + k < out.length; k++) out[from + k] += clip[k] * Math.min(1, k / edge, (clip.length - 1 - k) / edge);
+    for (let k = 0; k < clip.length && from + k < out.length; k++) out[from + k] += gain * clip[k] * Math.min(1, k / edge, (clip.length - 1 - k) / edge);
   });
   return wav(out, voice.rate);
 }
 
-function wav(samples: Float32Array, rate: number): Uint8Array {
+export function wav(samples: Float32Array, rate: number): Uint8Array {
   const n = samples.length;
   const out = new DataView(new ArrayBuffer(44 + n * 2));
   const str = (o: number, s: string) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));

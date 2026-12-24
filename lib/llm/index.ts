@@ -11,8 +11,8 @@ type Common = {
   /** Put this provider first (e.g. the critic prefers a different model family than the writer). */
   prefer?: ProviderName;
   temperature?: number;
-  /** JPEGs to look at. Only Gemini's free models can see, so the others are skipped. */
-  images?: Uint8Array[];
+  /** Pictures or sound to judge. Only Gemini's free models take them, so the others are skipped. */
+  files?: { data: Uint8Array; mediaType: "image/jpeg" | "audio/wav" }[];
 };
 
 async function chain(prefer?: ProviderName): Promise<ProviderName[]> {
@@ -92,15 +92,15 @@ export async function llmObject<S extends z.ZodType>(opts: Common & { schema: S 
     const res = await generateText({
       model,
       system: opts.system,
-      ...(opts.images?.length
-        ? { messages: [{ role: "user" as const, content: [...opts.images.map((data) => ({ type: "file" as const, mediaType: "image/jpeg", data })), { type: "text" as const, text: opts.prompt }] }] }
+      ...(opts.files?.length
+        ? { messages: [{ role: "user" as const, content: [...opts.files.map((x) => ({ type: "file" as const, ...x })), { type: "text" as const, text: opts.prompt }] }] }
         : { prompt: opts.prompt }),
       temperature: opts.temperature,
       output: Output.object({ schema: opts.schema }),
       maxRetries: 1,
     });
     return res.output as z.infer<S>;
-  }, opts.images?.length ? "gemini" : undefined);
+  }, opts.files?.length ? "gemini" : undefined);
 }
 
 export async function embedText(text: string): Promise<number[] | null> {

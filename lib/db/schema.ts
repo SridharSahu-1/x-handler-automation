@@ -24,6 +24,8 @@ export type Variant = {
   videoUrl?: string | null;
   /** True when no voice model was available, so the reel has music only. */
   voiceless?: boolean;
+  /** The recorded voice: every line in one WAV, and how many samples each takes. Null once tried without luck. */
+  voice?: { url: string; rate: number; lengths: number[] } | null;
   /** True once the opening and ending have been through the script doctor. */
   polished?: boolean;
   scores?: GateScores;
@@ -32,7 +34,7 @@ export type Variant = {
 /** Who speaks a line of a reel. Two voices per reel: that's what one free voice request can hold. */
 export type ReelVoice = "female" | "male";
 /** What a scene shows while its line is spoken. `items` are the few words that appear inside it. */
-export type ReelShow = { type: "icon" | "source" | "photo" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral"; /** photo: who took it and where it came from, once one is found. */ photo?: { credit: string; page: string } };
+export type ReelShow = { type: "icon" | "source" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral" };
 /** A short vertical video. skit: characters talking · explainer: a story in a few points. */
 export type ReelSpec = {
   kind: "reel";

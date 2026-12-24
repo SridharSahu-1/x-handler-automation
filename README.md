@@ -48,7 +48,7 @@ times** show what it has learned. `/slot 09:30 13:30 20:30` fixes the times, `/s
 
 `/reel [topic]`, or the reel slot. The writer scripts a **skit** (two people talking, with a twist) or an **explainer**
 (a story in 4-6 scenes); the best script that passes the gates is rendered to a 9:16 MP4: captions with a marker that
-follows the voice, light and dark scenes, and characters that fit the story: a robot hosts an AI story, a coin a money one, and skits
+follows the voice, 3D sets, and 3D characters that fit the story: a robot hosts an AI story, a coin a money one, and skits
 play between people drawn from their names (Mummy, Boss, HR...), see `lib/video/cast.ts`. Explainers act
 each line out (the real article highlighted, an AI chat, a flow, cards, an app window, phone alerts, then-and-now, a
 rising or falling line, amounts that count up). It posts to X and Threads, and to
@@ -57,13 +57,14 @@ Instagram when you connect it in Buffer and switch it on in Settings.
 **Script doctor:** the best script then gets 6 more openings and 4 more endings; a different model picks, may reword two
 lines, and the result has to pass the same checks and fact-check again, or the reviewed script stays (`lib/content/reel-doctor.ts`).
 
-**Photos:** explainers can show up to two real photographs, from [Openverse](https://openverse.org) (no key). Only public
-domain and CC BY pictures are used, with the credit drawn on the frame, and Gemini looks at the candidates first: if none
-fits, the scene uses an icon (`lib/video/photos.ts`).
+**Camera:** scenes alternate between pushing in, pulling back and tracking sideways, and whip to the next one on the beat
+with motion blur (`samplesAt` in `lib/video/render.ts`: each fast frame is several drawings averaged).
 
 **Voice:** every line is spoken by Gemini's text-to-speech (one female and one male voice, with acting directions from the
-script), using the Gemini key you already have. A reel is a single request, because the free tier allows only a few a day;
-when both models are used up the reel has music only and the Telegram card says so. `GEMINI_TTS_MODEL` changes the models.
+script), using the Gemini key you already have. The lines are first rewritten the way they're said (Hindi words in Hindi
+script, amounts in words), because Roman-script Hindi gets mispronounced. Gemini then listens to the take and scores it:
+below 7 it records again, and the best take is used. The free tier allows only a few takes a day; when both models are used
+up the reel has music only and the Telegram card says so. `GEMINI_TTS_MODEL` changes the models.
 The music is synthesised by the app, so there are no copyright claims.
 
 The motion follows [astra-animation](https://github.com/systoai-design/astra-animation) (MIT): one

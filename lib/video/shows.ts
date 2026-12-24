@@ -1,6 +1,6 @@
 import type { ReelShow } from "../db/schema";
 import { ICONS } from "./icons";
-import { badge, BAD, card, clamp, easeInOut, easeOut, f, glyph, GOOD, icon, INK, PAPER, PHOTO_H, PHOTO_W, pop, type Accent, type Theme } from "./look";
+import { badge, BAD, card, clamp, easeInOut, easeOut, f, glyph, GOOD, icon, INK, PAPER, pop, type Accent, type Theme } from "./look";
 import { pickIcon, type Stat } from "./script";
 import { layout, outline, type Block, type Face, type Glyphs } from "./type";
 
@@ -10,8 +10,6 @@ type Line = { words: { g: Glyphs; x: number }[]; size: number; width: number };
 type Kind = ReelShow["type"] | "number";
 export type PreparedShow = {
   type: Kind; tone: ReelShow["tone"]; icon: string; icons: string[]; lines: Line[]; blocks: Block[]; small: Line[];
-  /** A JPEG as a data URI. */
-  photo?: string;
   stat?: Stat & { digits: Record<string, Glyphs>; unit: Glyphs | null };
 };
 export type Ctx = { age: number; /** Seconds until the line has been said. */ hold: number; th: Theme; accent: Accent };
@@ -28,8 +26,8 @@ async function line(text: string, width: number, max: number, face: Face = "bold
 const put = (l: Line, x: number, y: number, fill: string, opacity = 1) => l.words.map((w) => glyph(w.g.d, x + w.x, y, l.size, fill, opacity)).join("");
 const putBlock = (b: Block, x: number, y: number, fill: string, opacity = 1) => b.words.map((w) => glyph(w.glyphs.d, x + w.x, y + w.y, b.size, fill, opacity)).join("");
 
-export async function prepareShow(show: ReelShow | undefined, iconName: string, stat: Stat | null, photo?: Uint8Array): Promise<PreparedShow> {
-  const type: Kind = !show || show.type === "icon" || (show.type === "photo" && !photo) ? (stat ? "number" : "icon") : show.type;
+export async function prepareShow(show: ReelShow | undefined, iconName: string, stat: Stat | null): Promise<PreparedShow> {
+  const type: Kind = !show || show.type === "icon" ? (stat ? "number" : "icon") : show.type;
   const items = show?.items ?? [];
   const n = items.length;
   const widths: Partial<Record<Kind, [number, number, Face?]>> = { terminal: [720, 46, "mono"], alerts: [600, 52], "chart-up": [700, 54], "chart-down": [700, 54] };
@@ -42,10 +40,9 @@ export async function prepareShow(show: ReelShow | undefined, iconName: string, 
     : type === "chat" ? await Promise.all(items.map((t) => layout(t, { width: 520, lines: 3, max: 48, min: 36 })))
     : type === "source" ? [await layout(items[1] ?? "", { width: 760, lines: 4, max: 66, min: 40 })]
     : [];
-  const small = type === "photo" ? [await line(show?.photo?.credit ?? "Photo", 780, 28, "medium")] : type === "source" ? [await line(items[0] ?? "", 460, 32, "mono")] : type === "terminal" ? [await line("app", 100, 30, "mono")] : [];
+  const small = type === "source" ? [await line(items[0] ?? "", 460, 32, "mono")] : type === "terminal" ? [await line("app", 100, 30, "mono")] : [];
   return {
     type, tone: show?.tone ?? "neutral", icon: ICONS[iconName] ?? ICONS.sparkle, icons: items.map((t) => ICONS[pickIcon(t, iconName)] ?? ICONS.sparkle), lines, blocks, small,
-    ...(type === "photo" && photo ? { photo: `data:image/jpeg;base64,${Buffer.from(photo).toString("base64")}` } : {}),
     ...(type === "number" && stat ? { stat: { ...stat, unit: stat.after ? await outline(stat.after) : null, digits: Object.fromEntries(await Promise.all([..."0123456789.,₹$€£"].map(async (c) => [c, await outline(c)] as const))) } } : {}),
   };
 }
@@ -60,7 +57,6 @@ export function perch(s: PreparedShow): { x: number; y: number; look: number } {
     case "terminal": return { x: 310, y: -terminalH(s.lines.length) / 2, look: -1 };
     case "source": return { x: 320, y: sourceH(s) / 2 + 100, look: -1 };
     case "chat": return { x: 300, y: chatH(s) / 2 + 90, look: -1 };
-    case "photo": return { x: 300, y: PRINT_H / 2 + 60, look: -1 };
     case "number": return { x: 250, y: -210, look: -1 };
     case "flow": return { x: 215, y: 175, look: -1 };
     default: return { x: 0, y: 440, look: 0 };
@@ -110,7 +106,7 @@ const chatH = (s: PreparedShow) => 214 + s.blocks.reduce((h, b) => h + b.height 
 const toneColor = (s: PreparedShow, c: Ctx) => (s.tone === "bad" ? BAD : s.tone === "good" ? GOOD : c.accent.main);
 
 export function drawShow(s: PreparedShow, c: Ctx): string {
-  const draw = { icon: hero, number, terminal, alerts, versus, "chart-up": chart, "chart-down": chart, cards, flow, chat, source, photo }[s.type];
+  const draw = { icon: hero, number, terminal, alerts, versus, "chart-up": chart, "chart-down": chart, cards, flow, chat, source }[s.type];
   // Bad news lands with a short shake once it has fully arrived.
   const hit = s.tone === "bad" ? c.age - moments(s, c.hold).pay : -1;
   const shake = hit > 0 && hit < 0.4 ? Math.sin(hit * 70) * 10 * (1 - hit / 0.4) : 0;
@@ -280,19 +276,6 @@ function source(s: PreparedShow, c: Ctx) {
   });
   [0.96, 1, 0.7].forEach((w, k) => out.push(bar(-380, top + b.height + 38 + k * 38, 760 * w, 14, PAPER.line)));
   return grow(pop(c.age), out.join(""));
-}
-
-const PRINT_H = PHOTO_H + 100;
-
-/** A real photo, printed with a white border and its credit, slowly drifting closer. */
-function photo(s: PreparedShow, c: Ctx) {
-  const w = PHOTO_W + 40;
-  const u = pop(c.age);
-  const zoom = 1.02 + 0.09 * easeOut(c.age / Math.max(2, c.hold * 1.6));
-  const x = -PHOTO_W / 2, y = -PRINT_H / 2 + 20;
-  const inner = `<clipPath id="photo"><rect x="${x}" y="${y}" width="${PHOTO_W}" height="${PHOTO_H}" rx="22"/></clipPath>${card({ ...PAPER, shadow: c.th.shadow }, -w / 2, -PRINT_H / 2, w, PRINT_H, 36)}<g clip-path="url(#photo)"><image x="${f(-(PHOTO_W * zoom) / 2 - c.age * 3)}" y="${f(y + PHOTO_H / 2 - (PHOTO_H * zoom) / 2)}" width="${f(PHOTO_W * zoom)}" height="${f(PHOTO_H * zoom)}" style="image-rendering:smooth" href="${s.photo}"/></g>`;
-  // Dropped on the table: it lands at an angle and settles.
-  return grow(u, `${inner}${put(s.small[0], x + 6, PRINT_H / 2 - 28, "#5c5b56")}`, 0, 0, -1.5 - 5 * (1 - Math.min(1, u)));
 }
 
 /** Then and now: the first side dims and gets crossed out as the second lights up. */

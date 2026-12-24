@@ -1,0 +1,13 @@
+<body style="margin:0;background:transparent"><canvas id=out></canvas><script src=kinds.js></script><script src=src.js></script><script>
+const P=new URLSearchParams(location.search),W=+P.get('w')||360,H=+P.get('h')||430,names=(P.get('k')||'man').split(','),states=(P.get('s')||'0,0,.8,0,0').split(';').map(s=>s.split(',').map(Number)),AA=+P.get('aa')||3;
+const c=document.createElement('canvas');c.width=W;c.height=H;const gl=c.getContext('webgl2',{alpha:true,premultipliedAlpha:false,preserveDrawingBuffer:true})||document.write('nogl');
+const COLS=+P.get('cols')||0;const out=document.getElementById('out');out.width=W*(COLS||names.length);out.height=H*(COLS?Math.ceil(states.length/COLS):states.length);out.style.display='block';const o2=out.getContext('2d');
+const cs=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))console.log(gl.getShaderInfoLog(x));return x};
+names.forEach((k,i)=>{const pr=gl.createProgram();gl.attachShader(pr,cs(gl.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}'));
+let src='precision highp float;precision highp int;\n'+GLSL.replace('#include KIND',PRE+KINDS[k]);gl.attachShader(pr,cs(gl.FRAGMENT_SHADER,src));gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return console.log(k+gl.getProgramInfoLog(pr));gl.useProgram(pr);
+const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const u=n=>gl.getUniformLocation(pr,n);gl.viewport(0,0,W,H);gl.uniform2f(u('uRes'),W,H);
+states.forEach((s,j)=>{let mouth,blink,smile,brow,wide,yaw,armL,armR,layer;[mouth,blink,smile,brow,wide,yaw,armL,armR,layer]=s;gl.uniform1f(u('uMouth'),mouth);gl.uniform1f(u('uBlink'),blink);gl.uniform1f(u('uSmile'),smile);gl.uniform1f(u('uBrow'),brow);gl.uniform1f(u('uWide'),wide);gl.uniform1f(u('uYaw'),yaw);gl.uniform2f(u('uArm'),armL,armR);gl.uniform1i(u('uLayer'),layer);const acc=new Float32Array(W*H*4),px=new Uint8Array(W*H*4);
+for(let y=0;y<AA;y++)for(let x=0;x<AA;x++){gl.uniform2f(u('uJit'),(x+.5)/AA-.5,(y+.5)/AA-.5);gl.clearColor(0,0,0,0);gl.clear(16384);gl.drawArrays(gl.TRIANGLES,0,3);gl.readPixels(0,0,W,H,gl.RGBA,gl.UNSIGNED_BYTE,px);for(let q=0;q<px.length;q+=4)if(px[q+3]){acc[q]+=px[q];acc[q+1]+=px[q+1];acc[q+2]+=px[q+2];acc[q+3]+=1}}
+const im=o2.createImageData(W,H);for(let y=0;y<H;y++)for(let x=0;x<W;x++){const q=((H-1-y)*W+x)*4,d=(y*W+x)*4,n=acc[q+3];if(n){im.data[d]=acc[q]/n;im.data[d+1]=acc[q+1]/n;im.data[d+2]=acc[q+2]/n;im.data[d+3]=255*n/(AA*AA)}}o2.putImageData(im,(COLS?j%COLS:i)*W,(COLS?Math.floor(j/COLS):j)*H)})});
+document.title='done';</script>
