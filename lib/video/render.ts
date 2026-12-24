@@ -47,6 +47,9 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const skit = spec.style !== "explainer";
   const hostLook = hostOf(spec);
   const { cast, speaker } = castOf(spec);
+  // A story is directed like a film: one room, cuts from shot to shot, words over the picture.
+  const story = spec.style === "story";
+  const acts = [spec.hookAct, ...spec.scenes.map((s) => s.act), spec.endAct];
   await loadCharacters([hostLook, ...cast.map((c) => c.look)]);
   const last = stations.length - 1;
   // Snapped to the beat's exact frame, so picture and sound land together.
@@ -57,7 +60,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const themes: Theme[] = [];
   stations.forEach((s, i) => {
     const beat = spec.scenes[i - 1];
-    themes.push(filmed[i] ? { ...INK, dim: "#d3cfdd" } : s.kind !== "beat" ? INK : skit ? { ...PAPER, dim: "#7d7263" } : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
+    themes.push(filmed[i] || story ? { ...INK, dim: "#d3cfdd" } : s.kind !== "beat" ? INK : skit ? { ...PAPER, dim: "#7d7263" } : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
   });
 
   const scenes = await Promise.all(stations.map(async (s, i) => {
@@ -198,6 +201,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const room = setOf(cast.map((c) => c.look));
   function viewAt(frame: number) {
     const t = frame / FPS, i = at(t), talk = skit && stations[i].kind === "beat";
+    if (story) return { set: room, view: storyCamera(i, t) };
     const view = talk ? skitCamera(i, t) : camera(i, t);
     const set: SetName = stations[i].kind !== "beat" ? "stage" : talk ? room : themes[i] === PAPER ? "day" : "night";
     // The neon breathes with the music.
@@ -262,11 +266,44 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     }
     return out.join("");
   }
+  /** Cuts between whoever is talking, close, and the two of them; closer as it gets worse. */
+  function storyCamera(i: number, t: number): View {
+    const age = t - land[i], beat = stations[i].kind === "beat";
+    const x = speaker[i] ? 245 : -245;
+    if (!beat || i % 3 === 0) return { fx: W / 2, fy: 1040, zoom: (beat ? 1.24 : 1.16) + 0.03 * age, dx: beat ? (age - 1) * 9 : 0, dy: 0, slide: 0, pulse: 1, flat: true };
+    const zoom = 1.64 + 0.04 * i + 0.022 * age;
+    return { fx: W / 2, fy: 950, zoom, dx: -x * zoom * 0.82 + (speaker[i] ? -1 : 1) * age * 5, dy: 0, slide: 0, pulse: 1, flat: true };
+  }
+  /** Both characters doing what the script says. What they feel, and the phone, stays with them until something changes it. */
+  function acted(i: number, t: number) {
+    const since = t - land[i], act = acts[i], past = acts.slice(0, i + 1);
+    const raise = easeOut(since / 0.28);
+    const talks = stations[i].kind !== "hook";
+    return cast.map((person, who) => {
+      const active = speaker[i] === who, inner = who ? 0 : 1, dir = who ? -1 : 1;
+      const own = past.findLast((a, k) => a && a !== "knock" && speaker[k] === who);
+      const phone = speaker[past.lastIndexOf("show-phone")] === who;
+      const arms: [number?, number?] = [];
+      if (phone) arms[inner] = active && act === "show-phone" ? 0.25 + 0.4 * raise : 0.3;
+      if (active && act === "accuse") arms[inner] = 0.1 + 0.48 * raise + 0.05 * Math.sin(t * 9) * speakingAt(i, t);
+      if (active && (act === "shrug" || act === "plead")) for (const s of [0, 1]) if (!(phone && s === inner)) arms[s] = 0.08 + (act === "shrug" ? 0.4 : 0.5) * raise;
+      if (active && act === "shock") arms[0] = arms[1] = 0.1 + 0.6 * raise;
+      // A knock makes everyone jump and turn to the door, off to the right.
+      const knock = act === "knock";
+      const jump = (knock || (act === "shock" && active)) && since < 0.32 ? Math.sin((Math.max(0, since) / 0.32) * Math.PI) * 42 : 0;
+      const face: Pose["face"] = knock || (active && act === "shock") ? "shock" : own === "show-phone" || own === "accuse" ? "stern" : own || act === "accuse" || act === "show-phone" ? "worried" : undefined;
+      return mascot({
+        x: W / 2 - dir * 245, y: 1250 - jump, scale: active ? 2.65 : 2.45, t: t + who * 0.7, talk: active && talks ? levelAt(i, t) : 0, speaking: active && talks ? speakingAt(i, t) : 0, mood: "neutral",
+        who: person.look, look: knock ? dir + (1.7 - dir) * easeInOut(since / 0.22) : dir * 1.3, face, arms, phone: phone ? (inner as 0 | 1) : undefined,
+        tilt: active && act === "accuse" ? dir * 5 * raise : !active && (act === "accuse" || act === "show-phone") ? dir * -4 * raise : 0,
+      });
+    }).join("");
+  }
   /** The listener only looks caught out by the last line. */
   const talkedAt = (i: number): Pose["mood"] => (stations[i + 1]?.kind === "end" ? "bad" : "neutral");
 
   /** How far a scene has been whipped off screen, or still has to travel to arrive. */
-  const cutsAway = (i: number) => i < last && !filmed[i] && !filmed[i + 1] && !(skit && stations[i].kind === "beat" && stations[i + 1].kind === "beat");
+  const cutsAway = (i: number) => i < last && !story && !(skit && stations[i].kind === "beat" && stations[i + 1].kind === "beat");
   function whip(i: number, t: number) {
     const dir = i % 2 ? -1 : 1;
     const out = cutsAway(i) ? clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 3 : 0;
@@ -289,13 +326,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const age = t - land[i];
     const talkOn = skit && s.kind === "beat" && stations[i + 1].kind === "beat";
     // Scenes lift away just before the beat; a conversation keeps its stage.
-    const gone = i === last || talkOn || filmed[i + 1] ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
+    const gone = i === last || talkOn || story ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
     const fade = `opacity="${f(1 - gone * 0.7)}" transform="translate(${f(whip(i, t))} 0)"`;
     const out: string[] = [];
-    if (filmed[i]) {
+    if (filmed[i] || story) {
+      if (!filmed[i]) out.push(`<g transform="${through(storyCamera(i, t))}">${acted(i, t)}</g>`);
       // Words need something dark behind them, whatever the shot looks like.
       const top = s.kind === "beat" ? 0 : 0.72;
-      out.push(`<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="${top}"/><stop offset="0.42" stop-color="#000" stop-opacity="0"/><stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="0.74" stop-color="#000" stop-opacity="0.6"/><stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#dim)"/>${headline(i, t)}${captions(i, t)}`);
+      out.push(`<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="${top}"/><stop offset="0.42" stop-color="#000" stop-opacity="0"/><stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="0.74" stop-color="#000" stop-opacity="0.5"/><stop offset="1" stop-color="#000" stop-opacity="0.55"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#dim)"/>${headline(i, t)}${captions(i, t)}`);
     } else if (skit && s.kind === "beat") {
       out.push(`<g ${fade}><g transform="${through(skitCamera(i, t))}">${duo(i, t)}</g>${captions(i, t)}</g>`);
     } else {
@@ -313,7 +351,8 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const cues: Cue[] = [];
   stations.forEach((s, i) => {
     const { show } = scenes[i];
-    if (i && !filmed[i]) cues.push({ at: land[i], sound: skit && s.kind === "beat" ? "pop" : "hop" });
+    if (story && !filmed[i] && acts[i] === "knock") for (const k of [-0.42, -0.22, -0.02]) cues.push({ at: Math.max(0, land[i] + k), sound: "knock" });
+    if (i && !story) cues.push({ at: land[i], sound: skit && s.kind === "beat" ? "pop" : "hop" });
     if (s.kind !== "beat" || !show) return;
     const { at: times } = moments(show, s.say.end - land[i]);
     const sound = SOUNDS[show.type];

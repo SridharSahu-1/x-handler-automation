@@ -37,6 +37,8 @@ export type Variant = {
 export type ReelVoice = "female" | "male";
 /** What a scene shows while its line is spoken. `items` are the few words that appear inside it. */
 export type ReelShow = { type: "icon" | "source" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral" };
+/** What a story's character does while a line is said. */
+export type ReelAct = "show-phone" | "accuse" | "shrug" | "plead" | "shock" | "knock";
 /** A short vertical video. skit: characters talking · explainer: a story in a few points · story: one part of a longer one, in AI shots. */
 export type ReelSpec = {
   kind: "reel";
@@ -46,6 +48,8 @@ export type ReelSpec = {
   /** Stories: what is seen happening during the opening and the ending. */
   hookShot?: string;
   endShot?: string;
+  hookAct?: ReelAct;
+  endAct?: ReelAct;
   hook: string;
   /** Icon names come from lib/video/icons.ts. */
   hookIcon: string;
@@ -55,7 +59,7 @@ export type ReelSpec = {
   hookEmphasis?: string;
   /** Reads the hook. */
   narrator: ReelVoice;
-  scenes: { label?: string; icon: string; text: string; voice: ReelVoice; mood?: string; show?: ReelShow; /** Explainers: a few words above the picture. */ title?: string; emphasis?: string; /** Stories: what is seen happening. */ shot?: string }[];
+  scenes: { label?: string; icon: string; text: string; voice: ReelVoice; mood?: string; show?: ReelShow; /** Explainers: a few words above the picture. */ title?: string; emphasis?: string; /** Stories: what is seen happening. */ shot?: string; act?: ReelAct }[];
   end: string;
   endIcon: string;
   endVoice: ReelVoice;

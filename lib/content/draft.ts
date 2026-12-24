@@ -9,6 +9,7 @@ import { ICON_NAMES, pickIcon } from "../video/script";
 
 // Strict JSON modes (Groq, Gemini) need every key required, closed objects and no tuples, so optional
 // fields are nullable and table rows are objects; toVariant() maps them back to AssetSpec.
+const act = z.enum(["show-phone", "accuse", "shrug", "plead", "shock", "knock"]).nullable().describe("story: the closest match for what the speaker does in the shot (knock: someone at the door, both turn to it); null when nothing fits and in every other style");
 const assetSchema = z.union([
   z.strictObject({ kind: z.literal("code"), language: z.string(), code: z.string(), title: z.string().nullable() }),
   z.strictObject({ kind: z.literal("list"), title: z.string(), items: z.array(z.string()).describe("3 to 8 items") }),
@@ -39,13 +40,15 @@ const assetSchema = z.union([
     host: z.enum(HOSTS).describe("the character that presents the reel: the thing the story is ABOUT"),
     hookEmphasis: z.string().describe("the 1-3 words of the hook to stress, copied exactly"),
     narrator: z.enum(["female", "male"]).describe("voice that reads the hook"),
-    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'"), show: z.strictObject({ type: z.enum(["icon", "source", "cards", "flow", "chat", "terminal", "alerts", "versus", "chart-up", "chart-down"]), items: z.array(z.string()).describe("0-3 short on-screen texts, max 22 chars each; [] for icon"), tone: z.enum(["good", "bad", "neutral"]) }), title: z.string().nullable().describe("explainer: headline above the picture, 2-5 words, max 32 chars; null in a skit"), emphasis: z.string().nullable().describe("the 1-2 words of `title` to stress, copied exactly"), shot: z.string().nullable().describe("story: what we see happening, one action, in English; null in every other style") })).describe("skit: 3 to 5 scenes; story: 4 or 5; explainer: 4 to 6"),
+    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'"), show: z.strictObject({ type: z.enum(["icon", "source", "cards", "flow", "chat", "terminal", "alerts", "versus", "chart-up", "chart-down"]), items: z.array(z.string()).describe("0-3 short on-screen texts, max 22 chars each; [] for icon"), tone: z.enum(["good", "bad", "neutral"]) }), title: z.string().nullable().describe("explainer: headline above the picture, 2-5 words, max 32 chars; null in a skit"), emphasis: z.string().nullable().describe("the 1-2 words of `title` to stress, copied exactly"), shot: z.string().nullable().describe("story: what we see happening, one action, in English; null in every other style"), act })).describe("skit: 3 to 5 scenes; story: 4 or 5; explainer: 4 to 6"),
     end: z.string().describe("the twist or takeaway, max 65 chars"),
     endIcon: z.string().describe("icon name"),
     endVoice: z.enum(["female", "male"]),
     endEmphasis: z.string().describe("the 1-3 words of the ending to stress, copied exactly"),
     hookShot: z.string().nullable().describe("story: what we see during the hook; null in every other style"),
     endShot: z.string().nullable().describe("story: what we see during the ending; null in every other style"),
+    hookAct: act,
+    endAct: act,
     endMood: z.string().describe("how the ending is said, 2-6 words"),
   }),
   z.null(), // inside the union: .nullable() would nest anyOf, which Groq rejects
@@ -77,8 +80,8 @@ function toAsset(a: RawVariant["asset"], format?: Format): AssetSpec | null {
     // A story needs AI shots, so it is only ever made when it was asked for.
     const style = format === "series" ? "story" : a.style === "story" ? "skit" : a.style;
     const seen = (s?: string | null) => (style === "story" && s?.trim() ? decode(s).trim().slice(0, 300) : undefined);
-    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 6).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), icon: pickIcon(x.icon, "chat-circle-dots"), text: decode(x.text).trim(), voice: x.voice, mood: x.mood.trim().slice(0, 80), ...toShow(x.show), ...(seen(x.shot) ? { shot: seen(x.shot) } : {}), ...(style === "explainer" && x.title?.trim() ? { title: decode(x.title).trim(), ...(x.emphasis?.trim() ? { emphasis: decode(x.emphasis).trim() } : {}) } : {}) }));
-    return { kind: "reel", style, ...(seen(a.hookShot) ? { hookShot: seen(a.hookShot) } : {}), ...(seen(a.endShot) ? { endShot: seen(a.endShot) } : {}), hook: decode(a.hook).trim(), hookIcon: pickIcon(a.hookIcon, "sparkle"), host: a.host, hookEmphasis: decode(a.hookEmphasis).trim(), narrator: a.narrator, scenes, end: decode(a.end).trim(), endIcon: pickIcon(a.endIcon, "smiley-wink"), endVoice: a.endVoice, endMood: a.endMood.trim().slice(0, 80), endEmphasis: decode(a.endEmphasis).trim() };
+    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 6).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), icon: pickIcon(x.icon, "chat-circle-dots"), text: decode(x.text).trim(), voice: x.voice, mood: x.mood.trim().slice(0, 80), ...toShow(x.show), ...(seen(x.shot) ? { shot: seen(x.shot) } : {}), ...(style === "story" && x.act ? { act: x.act } : {}), ...(style === "explainer" && x.title?.trim() ? { title: decode(x.title).trim(), ...(x.emphasis?.trim() ? { emphasis: decode(x.emphasis).trim() } : {}) } : {}) }));
+    return { kind: "reel", style, ...(seen(a.hookShot) ? { hookShot: seen(a.hookShot) } : {}), ...(seen(a.endShot) ? { endShot: seen(a.endShot) } : {}), ...(style === "story" && a.hookAct ? { hookAct: a.hookAct } : {}), ...(style === "story" && a.endAct ? { endAct: a.endAct } : {}), hook: decode(a.hook).trim(), hookIcon: pickIcon(a.hookIcon, "sparkle"), host: a.host, hookEmphasis: decode(a.hookEmphasis).trim(), narrator: a.narrator, scenes, end: decode(a.end).trim(), endIcon: pickIcon(a.endIcon, "smiley-wink"), endVoice: a.endVoice, endMood: a.endMood.trim().slice(0, 80), endEmphasis: decode(a.endEmphasis).trim() };
   }
   if (a.kind === "meme") {
     const panels = a.panels.filter((p) => p.text.trim()).slice(0, a.layout === "dialogue" ? 5 : 2).map((p) => ({ label: decode(p.label).trim(), text: decode(p.text).trim() }));

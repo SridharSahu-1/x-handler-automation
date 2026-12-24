@@ -214,12 +214,19 @@ describe("reel checks and publishing", () => {
     expect(bufferThreadsInput("c", p).assets).toEqual([{ video: { url: "https://b/v.mp4" } }]);
   });
   it("accepts the writer's raw output", () => {
-    const v = toVariant({ text: "caption", selfReply: null, thread: [], asset: { ...reel, scenes: reel.scenes.map((s) => ({ ...s, label: s.label ?? null, show: { type: "icon" as const, items: [], tone: "neutral" as const }, title: null, emphasis: null, shot: null })), hookShot: null, endShot: null } }, "reel");
+    const v = toVariant({ text: "caption", selfReply: null, thread: [], asset: { ...reel, scenes: reel.scenes.map((s) => ({ ...s, label: s.label ?? null, show: { type: "icon" as const, items: [], tone: "neutral" as const }, title: null, emphasis: null, shot: null, act: null })), hookShot: null, endShot: null, hookAct: null, endAct: null } }, "reel");
     expect(v.asset).toEqual(reel);
   });
+  it("keeps what characters do in a story, and only there", () => {
+    const raw = { ...reel, hookShot: "she lifts the phone", endShot: "they turn", hookAct: "show-phone" as const, endAct: "knock" as const, scenes: reel.scenes.map((s) => ({ ...s, label: s.label ?? null, show: { type: "icon" as const, items: [], tone: "neutral" as const }, title: null, emphasis: null, shot: "she points", act: "accuse" as const })) };
+    const made = (format: "series" | "reel") => toVariant({ text: "c", selfReply: null, thread: [], asset: raw }, format).asset as ReelSpec;
+    expect(made("series")).toMatchObject({ style: "story", hookAct: "show-phone", endAct: "knock" });
+    expect(made("series").scenes[0]).toMatchObject({ act: "accuse", shot: "she points" });
+    expect(made("reel")).toEqual(reel);
+  });
   it("keeps headlines for explainers, and drops a picture it can't draw", () => {
-    const scene = (type: "flow" | "chat" | "source", items: string[]) => ({ label: null, icon: "robot", text: "line", voice: "male" as const, mood: "calm", show: { type, items, tone: "neutral" as const }, title: "Kaise hua", emphasis: "hua", shot: null });
-    const v = toVariant({ text: "c", selfReply: null, thread: [], asset: { ...reel, style: "explainer", hookShot: null, endShot: null, scenes: [scene("flow", ["a", "b", "c", "d"]), scene("chat", ["only a question"]), scene("source", [])] } }, "reel");
+    const scene = (type: "flow" | "chat" | "source", items: string[]) => ({ label: null, icon: "robot", text: "line", voice: "male" as const, mood: "calm", show: { type, items, tone: "neutral" as const }, title: "Kaise hua", emphasis: "hua", shot: null, act: null });
+    const v = toVariant({ text: "c", selfReply: null, thread: [], asset: { ...reel, style: "explainer", hookShot: null, endShot: null, hookAct: null, endAct: null, scenes: [scene("flow", ["a", "b", "c", "d"]), scene("chat", ["only a question"]), scene("source", [])] } }, "reel");
     const scenes = (v.asset as ReelSpec).scenes;
     expect(scenes[0]).toMatchObject({ title: "Kaise hua", emphasis: "hua", show: { items: ["a", "b", "c", "d"] } });
     expect(scenes[1].show).toBeUndefined();

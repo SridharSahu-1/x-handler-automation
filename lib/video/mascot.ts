@@ -14,6 +14,9 @@ export type Pose = {
   /** 0..1 while in the air. */ air?: number;
   tilt?: number;
   /** Seconds since it had something to react to: arms go up and a small mark pops out beside it. */ react?: number;
+  /** What its face says between words. */ face?: "stern" | "worried" | "shock";
+  /** Where it holds its arms, 0 hanging to 1 raised: left and right as we see them. */ arms?: [number?, number?];
+  /** Has a phone in this hand. */ phone?: 0 | 1;
 };
 
 // The characters are 3D models, drawn ahead of time by tools/toys in pieces: a body, both arms from hanging to raised,
@@ -69,12 +72,41 @@ function wander(t: number, lane: number) {
 
 function expression(p: Pose, wow: boolean): Expression | null {
   const { t, talk } = p;
-  if (p.mood === "bad") return talk > 0.3 ? "sob" : "sad";
+  if (p.face) {
+    if ((t + 0.9) % 2.9 < 0.13) return "blink";
+    if (talk <= 0.16) return p.face === "shock" ? "wow" : "sad";
+  } else if (p.mood === "bad") return talk > 0.3 ? "sob" : "sad";
   // Speech closes and rounds the lips as well as opening them.
   if (talk > 0.16) return (Math.imul(Math.floor(t * 7.5) + 3, 2654435761) >>> 0) % 4 === 0 && talk < 0.75 ? "oo" : talk > 0.7 ? "wide" : talk > 0.42 ? "mid" : "small";
   if (wow) return "wow";
   return (t + 0.9) % 2.9 < 0.13 ? "blink" : null;
 }
+
+const hands = new Map<string, [number, number]>();
+/** Where the hand is in an arm's picture: the part of it farthest from the shoulder. */
+function hand(who: Character, side: 0 | 1, k: number): [number, number] {
+  const key = `${who}-${side}-${k}`;
+  let at = hands.get(key);
+  if (!at) {
+    const { pack, parts } = ready.get(who)!;
+    const [x, y, w, h, px, py] = parts[`${side ? "r" : "l"}${k}`] ?? [0, 0, 0, 0, 0, 0];
+    const sx = W / 2 + (side ? 47 : -47), sy = 265;
+    let far = 0;
+    at = [sx, sy];
+    for (let j = 0; j < h; j += 2) for (let i = 0; i < w; i += 2) {
+      if (pack.data[((py + j) * pack.w + px + i) * 4 + 3] < 200) continue;
+      const d = Math.hypot(x + i - sx, y + j - sy);
+      if (d > far) { far = d; at = [x + i, y + j]; }
+    }
+    // The fist's middle, not its edge.
+    at = [at[0] + (sx - at[0]) * 0.13, at[1] + (sy - at[1]) * 0.13];
+    hands.set(key, at);
+  }
+  return at;
+}
+/** A phone in the hand at (x, y), screen towards us. */
+const phone = (x: number, y: number, dir: number) =>
+  `<defs><linearGradient id="ph" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8fd3ff"/><stop offset="1" stop-color="#7a4dff"/></linearGradient></defs><g transform="translate(${f(x)} ${f(y - 34)}) rotate(${-8 * dir})"><rect x="-27" y="-46" width="58" height="100" rx="12" fill="#0b0b14"/><rect x="-30" y="-48" width="58" height="100" rx="12" fill="#2b2b3a"/><rect x="-25" y="-42" width="48" height="88" rx="8" fill="url(#ph)"/><rect x="-18" y="-26" width="28" height="13" rx="6" fill="#fff"/><rect x="-10" y="-7" width="28" height="13" rx="6" fill="#fff" opacity=".7"/><path d="M-1 30c-14-9-11-20-4-20 3 0 4 3 4 3s1-3 4-3c7 0 10 11-4 20" fill="#ff3d6e"/><path d="M-25 -34q0-8 8-8h14l-22 44z" fill="#fff" opacity=".22"/></g>`;
 
 /** One character. The origin is between its feet. */
 export function mascot(p: Pose): string {
@@ -100,12 +132,14 @@ export function mascot(p: Pose): string {
     const say = speaking * clamp(0.62 + 0.75 * wander(t * 0.45 + side * 3.5, 12 + side));
     const up = mood === "bad" ? 0.56 : 0.93 + 0.07 * Math.sin(t * 16 + side * 2);
     const u = idle + (talkWith - idle) * say;
+    const held = p.arms?.[side];
+    if (held !== undefined) return clamp(held + (0.03 + 0.05 * speaking) * wander(t * 1.8, 14 + side) + talk * 0.05);
     return clamp(Math.max(u + (up - u) * Math.min(1, cheer), air * 0.8));
   };
   const limb = (side: 0 | 1) => {
     const at = arm(side) * REACH, k = Math.round(at), dir = side ? -1 : 1;
     // Between two drawn positions the arm turns a little at the shoulder, so it never steps.
-    return `<g transform="rotate(${f((at - k) * 5 * dir)} ${W / 2 - dir * 47} 265)">${part(who, `${side ? "r" : "l"}${k}`)}</g>`;
+    return `<g transform="rotate(${f((at - k) * 5 * dir)} ${W / 2 - dir * 47} 265)">${part(who, `${side ? "r" : "l"}${k}`)}${p.phone === side ? phone(...hand(who, side, k), dir) : ""}</g>`;
   };
   const face = expression(p, cheer > 0.4 && since < 0.7);
 

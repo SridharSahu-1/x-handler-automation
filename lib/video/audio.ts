@@ -8,7 +8,7 @@ const RATE = 44_100;
  * plucked melody with echo, a light pulse, a whoosh into each scene and a lift on the ending. `cues` are the small
  * sounds of what happens on screen: a card landing, a key press, a marker, good or bad news.
  */
-export type Cue = { at: number; sound: "pop" | "ding" | "key" | "swipe" | "good" | "bad" | "hop" };
+export type Cue = { at: number; sound: "pop" | "ding" | "key" | "swipe" | "good" | "bad" | "hop" | "knock" };
 
 export function soundtrack(stations: Station[], seconds: number, seed: number, cues: Cue[] = []): Uint8Array {
   const n = Math.ceil(seconds * RATE);
@@ -80,6 +80,7 @@ export function soundtrack(stations: Station[], seconds: number, seed: number, c
   for (const { at, sound } of cues) {
     if (sound === "pop") add(at, 0.12, (t) => 0.16 * Math.min(1, t * 500) * Math.exp(-t * 38) * Math.sin(TAU * (420 * t + 9 * (1 - Math.exp(-t * 40)))));
     else if (sound === "hop") add(at, 0.16, (t) => 0.13 * Math.min(1, t * 300) * Math.exp(-t * 26) * Math.sin(TAU * (150 * t + 3 * (1 - Math.exp(-t * 30)))));
+    else if (sound === "knock") add(at, 0.18, (t) => 0.5 * Math.min(1, t * 900) * Math.exp(-t * 34) * (Math.sin(TAU * 170 * t) + 0.5 * Math.sin(TAU * 390 * t) + 0.25 * noise()));
     else if (sound === "key") add(at, 0.03, (t) => 0.07 * Math.exp(-t * 190) * noise());
     else if (sound === "swipe") add(at, 0.3, (t) => 0.035 * Math.sin((Math.PI * t) / 0.3) ** 2 * noise());
     else if (sound === "ding") [0, 0.09].forEach((d, k) => add(at + d, 0.5, (t) => 0.07 * Math.min(1, t * 400) * Math.exp(-t * 9) * Math.sin(TAU * root2 * (k ? 2 : 1.5) * t)));

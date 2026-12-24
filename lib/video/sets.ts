@@ -6,7 +6,7 @@ import { readPicture } from "./pictures";
 
 export type SetName = "home" | "office" | "stage" | "night" | "day";
 /** A camera move on the 1080-wide canvas: scale by `zoom` about (fx, fy), then slide by (dx, dy). `slide` moves everything alike. */
-export type View = { fx: number; fy: number; zoom: number; dx: number; dy: number; slide: number; /** How bright the neon is, 1 is normal. */ pulse: number };
+export type View = { fx: number; fy: number; zoom: number; dx: number; dy: number; slide: number; /** How bright the neon is, 1 is normal. */ pulse: number; /** Moves the whole place as one picture: a big move would tear near things from far ones. */ flat?: boolean };
 
 const W = 864;
 const H = 1536;
@@ -48,7 +48,7 @@ export function filmSet(sum: Float32Array | Uint8Array, place: Place, view: View
   // Zoom and slide for each of the 256 depths, in 1/65536 (1/256 of a pixel, times 256). Depth 1 is where the characters stand; far walls barely move.
   const inv = new Float64Array(256), ox = new Float64Array(256), oy = new Float64Array(256);
   for (let d = 0; d < 256; d++) {
-    const k = (d / 255) * 1.6;
+    const k = view.flat ? 0.62 : (d / 255) * 1.6;
     inv[d] = 256 / (1 + (view.zoom - 1) * k);
     ox[d] = (fx + mx) * 256 - (fx + (view.dx * k + view.slide) * s) * inv[d];
     oy[d] = (fy + my) * 256 - (fy + view.dy * k * s) * inv[d];
