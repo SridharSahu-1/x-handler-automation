@@ -22,7 +22,7 @@ import { recentUnusedTrends, collectTrends } from "../trends";
 import { slotDate, fmtLocal } from "../time";
 import { minutes, MIN_GAP_MIN } from "../growth/times";
 import { dailyPost } from "@/workflows/daily-post";
-import type { Format } from "../formats";
+import { cleanCommand, MENU, spokenCommand } from "./commands";
 import { replySuggestions } from "@/workflows/replies";
 import { regulars, setRegular, followSuggestions } from "../growth/accounts";
 import { saveBuildNote } from "../content/pipeline";
@@ -88,6 +88,22 @@ async function transcribeVoice(ctx: Context): Promise<string | null> {
   return text.trim();
 }
 
+type AskedFormat = "reel" | "meme" | "thread";
+const LABELS = {
+  reel: "a reel (script, checks, then the video)",
+  meme: "a meme",
+  thread: "a thread",
+  trending: "a take on what's trending",
+  random: "a random thought",
+};
+/** How long a "what topic?" question waits for its answer. */
+const TOPIC_WAIT_MS = 15 * 60_000;
+
+async function startDraft(ctx: Context, format: keyof typeof LABELS, topic?: string) {
+  const run = await start(dailyPost, [{ manual: true, forceTopic: topic, format }]);
+  return ctx.reply(`On it: ${LABELS[format]}${topic ? ` about ${topic}` : ""}. Takes ${format === "reel" ? "3-8" : "1-3"} min. Run ${run.runId.slice(-8)}`);
+}
+
 async function askQuestion(ctx: Context, i: number) {
   await ctx.reply(`<b>${i + 1}/${INTERVIEW_QUESTIONS.length}</b> ${INTERVIEW_QUESTIONS[i]}\n\n<i>Answer by text or voice note, however you'd naturally say it. /skip to skip.</i>`, { parse_mode: "HTML" });
 }
@@ -117,6 +133,11 @@ async function handleUserText(ctx: Context, text: string) {
     return afterOnboarding(ctx);
   }
   const link = text.match(/https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/\S+\/status(?:es)?\/\d+\S*/)?.[0];
+  if (st.mode === "topic") {
+    await setBotState(chatId, "idle");
+    if (!link && Date.now() - Number(st.data.at) < TOPIC_WAIT_MS) return startDraft(ctx, st.data.format as AskedFormat, text.trim());
+    st.mode = "idle";
+  }
   if (st.mode === "comments") {
     if (link && (typeof st.data.tweetId !== "string" || text.trim() === link)) return sendCommentIdeas(ctx, tweetIdFromUrl(link)!);
     if (typeof st.data.tweetId === "string") {
@@ -139,7 +160,9 @@ async function handleUserText(ctx: Context, text: string) {
     }
     return ctx.reply(msg);
   }
-  return ctx.reply("I only take commands here. /help");
+  const asked = st.mode === "idle" ? spokenCommand(text) : null;
+  if (asked) return startDraft(ctx, asked.format as AskedFormat, asked.topic);
+  return ctx.reply("I didn't catch a command there. For a video, send: /reel your topic\n\n/help lists everything.");
 }
 
 /** A pasted post link: either the post you just published by hand, or something to reply to. */
@@ -231,6 +254,17 @@ export function getBot() {
     await next();
   });
 
+  // Commands pasted with a bullet or quotes, or capitalised by a phone keyboard, count too.
+  bot.use(async (ctx, next) => {
+    const msg = ctx.message;
+    const clean = msg?.text ? cleanCommand(msg.text) : null;
+    if (msg && clean && (clean.text !== msg.text || !msg.entities?.some((e) => e.type === "bot_command" && e.offset === 0))) {
+      msg.text = clean.text;
+      msg.entities = [{ type: "bot_command", offset: 0, length: clean.length }];
+    }
+    await next();
+  });
+
   bot.command("start", async (ctx) => {
     const s = await getSettings();
     if (s.onboarded) return ctx.reply(HELP, { parse_mode: "HTML" });
@@ -251,7 +285,10 @@ export function getBot() {
       protect_content: true,
     });
   });
-  bot.command("help", (ctx) => ctx.reply(HELP, { parse_mode: "HTML" }));
+  bot.command("help", async (ctx) => {
+    await ctx.api.setMyCommands(MENU).catch(() => {}); // keeps the menu current after an update
+    return ctx.reply(HELP, { parse_mode: "HTML" });
+  });
   bot.command("cancel", async (ctx) => {
     await setBotState(String(ctx.chat.id), "idle");
     return ctx.reply("OK, back to normal.");
@@ -268,16 +305,23 @@ export function getBot() {
     const run = await start(dailyPost, [{ manual: true, forceTopic: topic }]);
     return ctx.reply(`On it${topic ? ` (topic: ${topic})` : ""}. Researching and drafting takes 1-3 min. Run ${run.runId.slice(-8)}`);
   });
-  const startFormat = (format: Format, label: string) => async (ctx: Context) => {
+  const startFormat = (format: AskedFormat | "trending" | "random") => async (ctx: Context) => {
     const topic = typeof ctx.match === "string" ? ctx.match.trim() || undefined : undefined;
-    const run = await start(dailyPost, [{ manual: true, forceTopic: topic, format }]);
-    return ctx.reply(`On it: ${label}${topic ? ` about ${topic}` : ""}. Takes 1-3 min. Run ${run.runId.slice(-8)}`);
+    // Sent on its own (the command menu does that): ask, unless you're in the middle of something else.
+    if (!topic && format in LABELS && format !== "trending" && format !== "random") {
+      const chatId = String(ctx.chat!.id);
+      if (["idle", "topic"].includes((await getBotState(chatId)).mode)) {
+        await setBotState(chatId, "topic", { format, at: Date.now() });
+        return ctx.reply(`What should ${LABELS[format].split(" (")[0]} be about? Send me the topic.`, { reply_markup: new InlineKeyboard().text("🎲 You pick", `go:${format}`) });
+      }
+    }
+    return startDraft(ctx, format, topic);
   };
-  bot.command("thread", startFormat("thread", "a thread"));
-  bot.command(["trend", "trending"], startFormat("trending", "a take on what's trending"));
-  bot.command("meme", startFormat("meme", "a meme"));
-  bot.command("random", startFormat("random", "a random thought"));
-  bot.command(["reel", "video"], startFormat("reel", "a reel (script, checks, then the video)"));
+  bot.command("thread", startFormat("thread"));
+  bot.command(["trend", "trending"], startFormat("trending"));
+  bot.command("meme", startFormat("meme"));
+  bot.command("random", startFormat("random"));
+  bot.command(["reel", "video"], startFormat("reel"));
 
   bot.command("plan", async (ctx) => {
     const s = await getSettings();
@@ -517,6 +561,10 @@ export function getBot() {
           answer = `Variant ${Number(b) + 1}`;
           break;
         }
+        case "go":
+          await setBotState(String(ctx.chat!.id), "idle");
+          if (["reel", "meme", "thread"].includes(a)) await startDraft(ctx, a as AskedFormat);
+          break;
         case "ap":
           answer = await decide(id, { action: "approve" });
           break;

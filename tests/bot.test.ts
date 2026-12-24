@@ -61,6 +61,52 @@ describe("telegram bot", () => {
     expect((await getSettings()).paused).toBe(false);
   });
 
+  describe("starting a reel", () => {
+    const started = async () => vi.mocked((await import("workflow/api")).start).mock.calls;
+    const plain = (text: string) => { const u = msg(text); delete (u.message as { entities?: unknown }).entities; return u; };
+
+    it.each([
+      "/reel UPI new charges", "/Reel UPI new charges", "- /reel UPI new charges", "• /reel UPI new charges", "`/reel UPI new charges`",
+      "/reel\nUPI new charges", "- /reel UPI new charges\n- /reel mummy using AI", "reel UPI new charges", "Reel about UPI new charges",
+    ])("takes the topic from %j", async (text) => {
+      const calls = await started();
+      const before = calls.length;
+      await bot.handleUpdate(plain(text));
+      expect(calls.length).toBe(before + 1);
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel" }]);
+      expect(lastText()).toContain("about UPI new charges");
+    });
+
+    it("asks when there's no topic, and uses the next message", async () => {
+      const calls = await started();
+      const before = calls.length;
+      await bot.handleUpdate(msg("/reel"));
+      expect(calls.length).toBe(before);
+      expect(lastText()).toContain("Send me the topic");
+      await bot.handleUpdate(msg("UPI new charges"));
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel" }]);
+      await bot.handleUpdate(msg("thanks"));
+      expect(calls.length).toBe(before + 1);
+    });
+
+    it("can still pick the topic itself", async () => {
+      const calls = await started();
+      const before = calls.length;
+      await bot.handleUpdate(msg("/reel"));
+      await bot.handleUpdate({ update_id: uid++, callback_query: { id: "1", chat_instance: "1", data: "go:reel", from: { id: OWNER, is_bot: false, first_name: "me" }, message: msg("x").message } } as never);
+      expect(calls.length).toBe(before + 1);
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: undefined, format: "reel" }]);
+    });
+
+    it("leaves ordinary sentences and edits alone", async () => {
+      const calls = await started();
+      const before = calls.length;
+      await bot.handleUpdate(plain("really nice post"));
+      await bot.handleUpdate(plain("see https://x.com/reel for more"));
+      expect(calls.length).toBe(before);
+    });
+  });
+
   it("gives only the owner a short-lived dashboard login link", async () => {
     process.env.APP_URL = "https://dashboard.example.com";
     process.env.SESSION_SECRET = "test-secret-for-bot-login";
