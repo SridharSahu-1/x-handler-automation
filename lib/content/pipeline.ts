@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, type Format } from "../settings";
-import { isLight, isCoreFormat, pickExtraFormat, usesHinglish, type ExtraFormat } from "../formats";
+import { isLight, isReel, PARTS, isCoreFormat, pickExtraFormat, usesHinglish, type ExtraFormat } from "../formats";
 import { recentUnusedTrends, ensureFreshTrends, topStory, cultureNow, isHotSource, DESI_PILLAR, MUST_COVER } from "../trends";
 import { sameStory } from "../trends/stories";
 import type { Role } from "../growth/times";
@@ -14,8 +14,10 @@ import { runGates, sourcesToText } from "./gates";
 import { maxSimilarity, recentPostEmbeddings } from "./novelty";
 import { renderAsset } from "../assets/render";
 import { storePng, storeFile } from "../assets/store";
+import { reelText } from "../video/script";
+import { isMock } from "../llm/mock";
 import { doctorReel } from "./reel-doctor";
-import type { Variant, SourceRef, AssetSpec } from "../db/schema";
+import type { Variant, SourceRef, AssetSpec, ReelSpec } from "../db/schema";
 import { tweetLength, MAX_TWEET } from "./length";
 import { log } from "../log";
 import { clip } from "../text";
@@ -124,13 +126,14 @@ export async function planTopic(opts: { forceTopic?: string; format?: Format; ro
     await db().update(schema.trends).set({ usedAt: new Date() }).where(eq(schema.trends.id, t.id));
     return { pillar: t.pillar ?? pick(s.pillars), format, topic: t.title, trendId: t.id, url: t.url };
   };
-  if (opts.format === "reel" || opts.role === "reel") {
+  if (isReel(opts.format) || opts.role === "reel") {
+    const format = opts.format === "series" ? "series" : "reel";
     // The biggest story when there is one, else what India is laughing about, else a timeless situation.
     const big = topStory(trends, MUST_COVER);
     const viral = trends.find((t) => t.pillar === DESI_PILLAR);
     const story = big && (!viral || Math.random() < 0.5) ? big : viral;
-    if (story) return fromTrend(story, "reel");
-    return { pillar: DESI_PILLAR, format: "reel", topic: await freshTheme(Math.random() < 0.5 ? INDIAN_MEME_THEMES : DESI_THEMES), trendId: null, url: null };
+    if (story) return fromTrend(story, format);
+    return { pillar: DESI_PILLAR, format, topic: await freshTheme(Math.random() < 0.5 ? INDIAN_MEME_THEMES : DESI_THEMES), trendId: null, url: null };
   }
   if (extra === "trending") {
     // What's trending on X / in mainstream tech news first, else the hottest dev story.
@@ -187,10 +190,42 @@ async function nowNote() {
   return rightNow(await cultureNow(), s.timezone);
 }
 
-async function draftContext(d: { id: number; sources: SourceRef[]; format: string | null; personal: boolean }) {
+/** The parts of this draft's story that came before it, oldest first. The same topic asked for again is the next part. */
+async function earlierParts(d: { id: number; topic: string | null; format: string | null }): Promise<ReelSpec[]> {
+  if (d.format !== "series" || !d.topic) return [];
+  const rows = await db().select({ variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
+    .where(and(eq(schema.drafts.format, "series"), eq(schema.drafts.topic, d.topic), lt(schema.drafts.id, d.id), inArray(schema.drafts.status, KEPT))).orderBy(desc(schema.drafts.id)).limit(PARTS);
+  const parts: ReelSpec[] = [];
+  for (const r of rows) {
+    const asset = r.variants[r.chosen]?.asset;
+    if (asset?.kind !== "reel" || !asset.part) break;
+    if (!parts.length && asset.part.n >= asset.part.of) break; // that story is over: this starts a new one
+    parts.unshift(asset);
+    if (asset.part.n === 1) break;
+  }
+  return parts;
+}
+const KEPT = ["pending", "approved", "posted"];
+
+/** The story that still has parts to come, if the latest one does. */
+export async function unfinishedStory(): Promise<{ topic: string; next: number } | null> {
+  const [r] = await db().select({ topic: schema.drafts.topic, variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
+    .where(and(eq(schema.drafts.format, "series"), inArray(schema.drafts.status, KEPT))).orderBy(desc(schema.drafts.id)).limit(1);
+  const asset = r?.variants[r.chosen]?.asset;
+  const part = asset?.kind === "reel" ? asset.part : undefined;
+  return r?.topic && part && part.n < part.of ? { topic: r.topic, next: part.n + 1 } : null;
+}
+
+async function storyNote(d: { id: number; topic: string | null; format: string | null }) {
+  if (d.format !== "series") return "";
+  const before = await earlierParts(d);
+  return `\n\nTHIS IS PART ${before.length + 1} OF ${PARTS}.${before.length ? ` STORY SO FAR (same two characters with the same labels and voices, carry on from the last line, don't repeat it):\n${before.map((p, i) => `Part ${i + 1}:\n${reelText(p)}`).join("\n\n")}` : ""}`;
+}
+
+async function draftContext(d: { id: number; topic: string | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
   const s = await getSettings();
   const format = (d.format ?? "take") as Format;
-  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: await nowNote(), hinglish: usesHinglish(d.id, format, s.hinglishShare) };
+  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)), hinglish: usesHinglish(d.id, format, s.hinglishShare) };
 }
 
 /** Stage 1: opens the draft and gathers its sources. Returns the draft id. */
@@ -201,7 +236,7 @@ export async function researchDraft(plan: TopicPlan, kind: "daily" | "manual" | 
     .set({ status: "failed", error: "Interrupted before it finished.", updatedAt: new Date() })
     .where(and(eq(schema.drafts.status, "generating"), lt(schema.drafts.updatedAt, new Date(Date.now() - STALE_MS))));
   // Most posts are professional takes on the topic; only an occasional one may use the author's own work.
-  const personal = plan.format === "build" || (!isLight(plan.format) && plan.format !== "reel" && Math.random() < (await getSettings()).personalShare);
+  const personal = plan.format === "build" || (!isLight(plan.format) && !isReel(plan.format) && Math.random() < (await getSettings()).personalShare);
   const [draft] = await db()
     .insert(schema.drafts)
     .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal })
@@ -211,7 +246,7 @@ export async function researchDraft(plan: TopicPlan, kind: "daily" | "manual" | 
     // The intro is about the author, from their own notes: nothing to search for.
     const research = kind !== "intro" && plan.format !== "random" && (plan.research ?? (plan.trendId !== null || !!plan.url));
     // A trend is about today: search the last 2 days so the story behind it comes first.
-    const pack = research ? await buildSourcePack({ title: plan.topic, url: plan.url }, { days: plan.format === "trending" || plan.format === "meme" || plan.format === "reel" ? 2 : 7 }) : [];
+    const pack = research ? await buildSourcePack({ title: plan.topic, url: plan.url }, { days: plan.format === "trending" || plan.format === "meme" || isReel(plan.format) ? 2 : 7 }) : [];
     // Bodies are kept (already trimmed by buildSourcePack) so later stages can fact-check without re-fetching.
     const sources: SourceRef[] = pack.map(({ title, url, excerpt, body }) => ({ title, url, excerpt, body }));
     await db().update(schema.drafts).set({ sources, updatedAt: new Date() }).where(eq(schema.drafts.id, draft.id));
@@ -367,20 +402,84 @@ async function recordedVoice(v: Variant) {
   return unpackVoice(new Uint8Array(await res.arrayBuffer()), v.voice.lengths);
 }
 
+/** The story whose shots are to be filmed, or null when this draft has none to film. */
+async function toFilm(draftId: number) {
+  const d = await loadDraft(draftId);
+  const best = [...d.variants].sort((a, b) => rank(b) - rank(a))[0];
+  return best?.asset?.kind === "reel" && best.asset.style === "story" && !best.shots ? { d, best, spec: best.asset } : null;
+}
+async function shotsOf(best: Variant, spec: ReelSpec) {
+  const { shotList } = await import("../video/shots");
+  return shotList(spec, best.voice?.lengths.map((n) => n / best.voice!.rate));
+}
+
+/** Stage 5b, stories only: how many AI shots to ask for. None without a key: our own animation tells it then. */
+export async function countShots(draftId: number): Promise<number> {
+  const { canFilm } = await import("../video/agnes");
+  const film = canFilm() && !isMock() ? await toFilm(draftId) : null;
+  return film ? (await shotsOf(film.best, film.spec)).length : 0;
+}
+
+/** Asks for one shot. `busy` means ask again later (with its first frame, so that isn't drawn again), null that this one won't happen. */
+export async function startShot(draftId: number, i: number, drawn = ""): Promise<{ id: string } | { busy: string } | null> {
+  const film = await toFilm(draftId);
+  if (!film) return null;
+  try {
+    const { firstFrame } = await import("../video/shots");
+    const { startClip } = await import("../video/agnes");
+    const shot = (await shotsOf(film.best, film.spec))[i];
+    let frame = drawn;
+    if (!frame) {
+      const jpg = await firstFrame(film.spec, shot);
+      const stored = await storeFile(jpg, `shot-${draftId}-${i}.jpg`, "image/jpeg");
+      // Their docs want a public address; a local one is no use to them.
+      frame = stored.startsWith("https://") ? stored : `data:image/jpeg;base64,${Buffer.from(jpg).toString("base64")}`;
+    }
+    const id = await startClip({ prompt: shot.prompt, seconds: shot.seconds, frame });
+    return id ? { id } : { busy: frame };
+  } catch (e) {
+    await log("video", `shot ${i + 1} of draft ${draftId} not filmed: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`, { level: "warn" });
+    return null;
+  }
+}
+
+export async function keepShots(draftId: number, shots: (string | null)[]) {
+  const film = await toFilm(draftId);
+  if (!film) return;
+  const variants = film.d.variants.map((v) => (v === film.best ? { ...v, shots } : v));
+  await db().update(schema.drafts).set({ variants, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
+  await log("video", `story draft ${draftId}: ${shots.filter(Boolean).length} of ${shots.length} shots filmed`);
+}
+
+/** The clips themselves. One that can't be fetched is told by our own animation instead. */
+async function fetchClips(v: Variant): Promise<(Uint8Array | null)[] | undefined> {
+  return v.shots && Promise.all(v.shots.map(async (url) => {
+    if (!url) return null;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (e) {
+      await log("video", `shot not fetched: ${e instanceof Error ? e.message : e}`, { level: "warn" });
+      return null;
+    }
+  }));
+}
+
 /** Stage 6: best variant first, source link, images, hand over for approval. */
 export async function finishDraft(draftId: number) {
   const d = await loadDraft(draftId);
   const s = await getSettings();
   // Jokes and one-liners don't cite sources: a link would kill the joke and the reach.
-  const source = isLight(d.format) || d.format === "reel" ? undefined : d.sources[0]?.url;
+  const source = isLight(d.format) || isReel(d.format) ? undefined : d.sources[0]?.url;
   const ranked = [...d.variants].sort((a, b) => rank(b) - rank(a));
   // Rendering a video takes about a minute of server time, so only the best script becomes one.
-  const variants = (d.format === "reel" ? ranked.slice(0, 1) : ranked).map((v) => {
+  const variants = (isReel(d.format) ? ranked.slice(0, 1) : ranked).map((v) => {
     const linked = withSourceLink(v, source, s.linkPlacement);
     // With links off, a self-reply that is only there to carry a link goes too.
     if (s.linkPlacement === "none" && linked.selfReply && /https?:\/\//.test(linked.selfReply)) delete linked.selfReply;
     // Random thoughts go out as plain text on purpose; everything else gets an image.
-    const asset = linked.asset ?? (d.format === "random" || d.format === "meme" || d.format === "reel" ? null : fallbackAsset(v.text, d.pillar ?? "dev", source));
+    const asset = linked.asset ?? (d.format === "random" || d.format === "meme" || isReel(d.format) ? null : fallbackAsset(v.text, d.pillar ?? "dev", source));
     if (asset?.kind === "headline" && !asset.source && source) asset.source = domainOf(source);
     return { ...linked, asset };
   });
@@ -396,9 +495,10 @@ export async function finishDraft(draftId: number) {
           if (cited) sc.show.items = [domainOf(cited.url) ?? "source", clip(cited.title, 90)];
           else delete sc.show;
         }
+        if (v.asset.style === "story") v.asset.part = { n: (await earlierParts(d)).length + 1, of: PARTS };
         const voice = await recordedVoice(v);
         v.voiceless = !voice;
-        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice });
+        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, clips: await fetchClips(v) });
         v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
         v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
         await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${voice ? "with voice" : "music only"}`);

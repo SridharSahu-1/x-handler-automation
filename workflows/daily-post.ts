@@ -11,6 +11,10 @@ import {
   reviewVariantStep,
   polishDraftStep,
   voiceDraftStep,
+  countShotsStep,
+  startShotStep,
+  checkShotStep,
+  keepShotsStep,
   finishDraftStep,
   failDraftStep,
   presentStep,
@@ -30,6 +34,41 @@ import {
 type Timeout = { action: "timeout" };
 type Kind = "daily" | "manual" | "intro";
 
+/** Has a story's shots filmed. The free queue is often full: it's asked once a minute, and what never got in is animated by us instead. */
+async function film(draftId: number) {
+  try {
+    const count = await countShotsStep(draftId);
+    if (!count) return;
+    let waits = 12;
+    const shots: Promise<string | null>[] = [];
+    for (let i = 0; i < count; i++) {
+      let asked = await startShotStep(draftId, i);
+      while (asked && "busy" in asked && waits-- > 0) {
+        const frame: string = asked.busy;
+        await sleep("1m");
+        asked = await startShotStep(draftId, i, frame);
+      }
+      if (asked && "busy" in asked) break;
+      shots.push(asked ? clip(asked.id) : Promise.resolve(null));
+    }
+    const urls = await Promise.all(shots);
+    await keepShotsStep(draftId, Array.from({ length: count }, (_, i) => urls[i] ?? null));
+  } catch {
+    // A story without its shots is still a story.
+  }
+}
+async function clip(id: string): Promise<string | null> {
+  try {
+    for (let n = 0; n < 24; n++) {
+      await sleep("15s");
+      const r = await checkShotStep(id);
+      if (r.state === "done") return r.url;
+      if (r.state === "failed") return null;
+    }
+  } catch { /* told by our own animation */ }
+  return null;
+}
+
 /** Research, writing, then each variant's review, then images: one step each so none hits the step time limit. */
 async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind) {
   const draftId = await researchDraftStep(plan, kind);
@@ -38,6 +77,7 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
     for (let i = 0; i < count; i++) await reviewVariantStep(draftId, i);
     await polishDraftStep(draftId);
     await voiceDraftStep(draftId);
+    await film(draftId);
     return await finishDraftStep(draftId);
   } catch (e) {
     await failDraftStep(draftId, e instanceof Error ? e.message : String(e));

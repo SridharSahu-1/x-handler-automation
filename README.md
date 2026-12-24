@@ -82,6 +82,15 @@ Icons: [Phosphor](https://phosphoricons.com), MIT. `ffmpeg-static` (GPL) encodes
 
 So the content aims for saves, shares and replies, and the gates reject anything that reads as rage-bait.
 
+### Story reels (trial)
+
+`/story [topic]` makes part 1 of a story in 3 parts; `/story` on its own makes the next part of the latest one you kept.
+Each scene starts from a still of our own characters (`lib/video/still.ts`), which Agnes Video 2.5 Flash brings to life
+(`lib/video/agnes.ts`, needs `AGNES_API_KEY`). Only those stills and the scene descriptions are sent. Its free queue is
+often full: the workflow asks once a minute, up to 12 times per story, and any shot that doesn't arrive is told by our own
+animation instead. Our voices, captions and music go on top; the clip's own sound isn't used. The daily plan never picks
+stories by itself.
+
 ## Safety by design
 - **The app never automates likes, follows, DMs or replies.** Those are what get accounts suspended. Reply *ideas* open X's composer pre-filled, and you press send.
 - **Only you control it.** The Telegram bot ignores every chat except `TELEGRAM_CHAT_ID`. The dashboard login is the Telegram widget restricted to your user ID, or a password.
@@ -161,7 +170,7 @@ PGlite allows one process at a time: stop `pnpm dev` before running `pnpm db:mig
 Checks: `pnpm typecheck && pnpm lint && pnpm test && pnpm build`. `pnpm render:samples` writes example cards to `./samples`.
 
 ## Telegram commands
-`/new [topic]` · `/thread [topic]` · `/trend` · `/meme [topic]` · `/random` · `/reel [topic]` · `/plan` · `/status` · `/pause` · `/resume` · `/stats` · `/trends` · `/replies` · `/profile` · `/banner` · `/dp` · `/intro` ·
+`/new [topic]` · `/thread [topic]` · `/trend` · `/meme [topic]` · `/random` · `/reel [topic]` · `/story [topic]` · `/plan` · `/status` · `/pause` · `/resume` · `/stats` · `/trends` · `/replies` · `/profile` · `/banner` · `/dp` · `/intro` ·
 `/interview` · `/voice <text>` · `/topics a; b; c` · `/slot auto` or `/slot HH:mm …` · `/delete <postId>` · `/cancel`
 Paste any X post link → reply ideas. In manual mode, paste your own post's link after posting so it gets tracked.
 

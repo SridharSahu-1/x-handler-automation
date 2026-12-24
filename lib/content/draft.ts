@@ -3,6 +3,7 @@ import { z } from "zod";
 import { llmObject } from "../llm";
 import { WRITER_SYSTEM, FORMAT_GUIDES, PERSONAL_NOTE, SHAPE_NOTES, DESI_BRIEF, HINGLISH_NOTE } from "./prompts";
 import type { Format } from "../settings";
+import { isReel } from "../formats";
 import type { Variant, AssetSpec, ReelShow } from "../db/schema";
 import { ICON_NAMES, pickIcon } from "../video/script";
 
@@ -32,17 +33,19 @@ const assetSchema = z.union([
   }),
   z.strictObject({
     kind: z.literal("reel"),
-    style: z.enum(["skit", "explainer"]),
+    style: z.enum(["skit", "explainer", "story"]),
     hook: z.string().describe("first caption on screen, max 55 chars"),
     hookIcon: z.string().describe(`one icon name from this list, for every icon field: ${ICON_NAMES.join(", ")}`),
     host: z.enum(HOSTS).describe("the character that presents the reel: the thing the story is ABOUT"),
     hookEmphasis: z.string().describe("the 1-3 words of the hook to stress, copied exactly"),
     narrator: z.enum(["female", "male"]).describe("voice that reads the hook"),
-    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'"), show: z.strictObject({ type: z.enum(["icon", "source", "cards", "flow", "chat", "terminal", "alerts", "versus", "chart-up", "chart-down"]), items: z.array(z.string()).describe("0-3 short on-screen texts, max 22 chars each; [] for icon"), tone: z.enum(["good", "bad", "neutral"]) }), title: z.string().nullable().describe("explainer: headline above the picture, 2-5 words, max 32 chars; null in a skit"), emphasis: z.string().nullable().describe("the 1-2 words of `title` to stress, copied exactly") })).describe("skit: 3 to 5 scenes; explainer: 4 to 6"),
+    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'"), show: z.strictObject({ type: z.enum(["icon", "source", "cards", "flow", "chat", "terminal", "alerts", "versus", "chart-up", "chart-down"]), items: z.array(z.string()).describe("0-3 short on-screen texts, max 22 chars each; [] for icon"), tone: z.enum(["good", "bad", "neutral"]) }), title: z.string().nullable().describe("explainer: headline above the picture, 2-5 words, max 32 chars; null in a skit"), emphasis: z.string().nullable().describe("the 1-2 words of `title` to stress, copied exactly"), shot: z.string().nullable().describe("story: what we see happening, one action, in English; null in every other style") })).describe("skit: 3 to 5 scenes; story: 4 or 5; explainer: 4 to 6"),
     end: z.string().describe("the twist or takeaway, max 65 chars"),
     endIcon: z.string().describe("icon name"),
     endVoice: z.enum(["female", "male"]),
     endEmphasis: z.string().describe("the 1-3 words of the ending to stress, copied exactly"),
+    hookShot: z.string().nullable().describe("story: what we see during the hook; null in every other style"),
+    endShot: z.string().nullable().describe("story: what we see during the ending; null in every other style"),
     endMood: z.string().describe("how the ending is said, 2-6 words"),
   }),
   z.null(), // inside the union: .nullable() would nest anyOf, which Groq rejects
@@ -65,14 +68,17 @@ function toShow(show: ReelShow | undefined): { show?: ReelShow } {
   return items.length < needs ? {} : { show: { type: show.type, items, tone: show.tone } };
 }
 
-function toAsset(a: RawVariant["asset"]): AssetSpec | null {
+function toAsset(a: RawVariant["asset"], format?: Format): AssetSpec | null {
   if (!a) return null;
   if (a.kind === "code") return { kind: "code", language: a.language, code: a.code, ...(a.title ? { title: a.title } : {}) };
   if (a.kind === "headline") return a.points.length ? { kind: "headline", kicker: a.kicker, title: a.title, points: a.points.slice(0, 3) } : null;
   if (a.kind === "list") return a.items.length >= 3 ? { kind: "list", title: a.title, items: a.items.slice(0, 8) } : null;
   if (a.kind === "reel") {
-    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 6).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), icon: pickIcon(x.icon, "chat-circle-dots"), text: decode(x.text).trim(), voice: x.voice, mood: x.mood.trim().slice(0, 80), ...toShow(x.show), ...(a.style === "explainer" && x.title?.trim() ? { title: decode(x.title).trim(), ...(x.emphasis?.trim() ? { emphasis: decode(x.emphasis).trim() } : {}) } : {}) }));
-    return { kind: "reel", style: a.style, hook: decode(a.hook).trim(), hookIcon: pickIcon(a.hookIcon, "sparkle"), host: a.host, hookEmphasis: decode(a.hookEmphasis).trim(), narrator: a.narrator, scenes, end: decode(a.end).trim(), endIcon: pickIcon(a.endIcon, "smiley-wink"), endVoice: a.endVoice, endMood: a.endMood.trim().slice(0, 80), endEmphasis: decode(a.endEmphasis).trim() };
+    // A story needs AI shots, so it is only ever made when it was asked for.
+    const style = format === "series" ? "story" : a.style === "story" ? "skit" : a.style;
+    const seen = (s?: string | null) => (style === "story" && s?.trim() ? decode(s).trim().slice(0, 300) : undefined);
+    const scenes = a.scenes.filter((x) => x.text.trim()).slice(0, 6).map((x) => ({ ...(x.label?.trim() ? { label: decode(x.label).trim() } : {}), icon: pickIcon(x.icon, "chat-circle-dots"), text: decode(x.text).trim(), voice: x.voice, mood: x.mood.trim().slice(0, 80), ...toShow(x.show), ...(seen(x.shot) ? { shot: seen(x.shot) } : {}), ...(style === "explainer" && x.title?.trim() ? { title: decode(x.title).trim(), ...(x.emphasis?.trim() ? { emphasis: decode(x.emphasis).trim() } : {}) } : {}) }));
+    return { kind: "reel", style, ...(seen(a.hookShot) ? { hookShot: seen(a.hookShot) } : {}), ...(seen(a.endShot) ? { endShot: seen(a.endShot) } : {}), hook: decode(a.hook).trim(), hookIcon: pickIcon(a.hookIcon, "sparkle"), host: a.host, hookEmphasis: decode(a.hookEmphasis).trim(), narrator: a.narrator, scenes, end: decode(a.end).trim(), endIcon: pickIcon(a.endIcon, "smiley-wink"), endVoice: a.endVoice, endMood: a.endMood.trim().slice(0, 80), endEmphasis: decode(a.endEmphasis).trim() };
   }
   if (a.kind === "meme") {
     const panels = a.panels.filter((p) => p.text.trim()).slice(0, a.layout === "dialogue" ? 5 : 2).map((p) => ({ label: decode(p.label).trim(), text: decode(p.text).trim() }));
@@ -98,7 +104,7 @@ export function toVariant(v: Omit<RawVariant, "thread"> & { thread?: string[] },
     text: tidy(v.text),
     ...(thread.length ? { thread } : {}),
     ...(v.selfReply ? { selfReply: decode(v.selfReply).trim() } : {}),
-    asset: format === "random" ? null : toAsset(v.asset),
+    asset: format === "random" ? null : toAsset(v.asset, format),
   };
 }
 
@@ -123,7 +129,7 @@ export async function writeVariants(input: {
 }): Promise<Variant[]> {
   // Threads are 4-7 posts each: two variants keep the output inside free-tier token budgets.
   // Reels too: only one gets rendered, and so a third script would mostly burn free quota.
-  const n = input.format === "thread" || input.format === "reel" ? 2 : 3;
+  const n = input.format === "thread" || isReel(input.format) ? 2 : 3;
   const { variants } = await llmObject({
     schema: variantsSchema,
     system: writerSystem(input.hinglish),

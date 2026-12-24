@@ -49,6 +49,7 @@ I message you at 9:00 with the plan and at 21:00 with the recap.
 /slot auto - let me pick the best times (default)
 /slot 09:30 13:30 20:30 - fix the times yourself (1 to 3)
 /reel [topic] - make a short vertical video now
+/story [topic] - a story in 3 parts; /story on its own makes the next part
 
 <b>Commands</b>
 /login - get a dashboard sign-in link (valid for 5 minutes)
@@ -88,9 +89,10 @@ async function transcribeVoice(ctx: Context): Promise<string | null> {
   return text.trim();
 }
 
-type AskedFormat = "reel" | "meme" | "thread";
+type AskedFormat = "reel" | "series" | "meme" | "thread";
 const LABELS = {
   reel: "a reel (script, checks, then the video)",
+  series: "a story reel (script, checks, AI shots, then the video)",
   meme: "a meme",
   thread: "a thread",
   trending: "a take on what's trending",
@@ -101,7 +103,7 @@ const TOPIC_WAIT_MS = 15 * 60_000;
 
 async function startDraft(ctx: Context, format: keyof typeof LABELS, topic?: string) {
   const run = await start(dailyPost, [{ manual: true, forceTopic: topic, format }]);
-  return ctx.reply(`On it: ${LABELS[format]}${topic ? ` about ${topic}` : ""}. Takes ${format === "reel" ? "3-8" : "1-3"} min. Run ${run.runId.slice(-8)}`);
+  return ctx.reply(`On it: ${LABELS[format]}${topic ? ` about ${topic}` : ""}. Takes ${format === "series" ? "10-25" : format === "reel" ? "3-8" : "1-3"} min. Run ${run.runId.slice(-8)}`);
 }
 
 async function askQuestion(ctx: Context, i: number) {
@@ -322,6 +324,14 @@ export function getBot() {
   bot.command("meme", startFormat("meme"));
   bot.command("random", startFormat("random"));
   bot.command(["reel", "video"], startFormat("reel"));
+
+  bot.command("story", async (ctx) => {
+    const { unfinishedStory } = await import("../content/pipeline");
+    const story = ctx.match.trim() ? null : await unfinishedStory();
+    if (!story) return startFormat("series")(ctx);
+    await ctx.reply(`Making part ${story.next}. For a new story instead, send: /story your topic`);
+    return startDraft(ctx, "series", story.topic);
+  });
 
   bot.command("plan", async (ctx) => {
     const s = await getSettings();
@@ -563,7 +573,7 @@ export function getBot() {
         }
         case "go":
           await setBotState(String(ctx.chat!.id), "idle");
-          if (["reel", "meme", "thread"].includes(a)) await startDraft(ctx, a as AskedFormat);
+          if (["reel", "series", "meme", "thread"].includes(a)) await startDraft(ctx, a as AskedFormat);
           break;
         case "ap":
           answer = await decide(id, { action: "approve" });

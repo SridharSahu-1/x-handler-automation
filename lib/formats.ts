@@ -20,13 +20,21 @@ export const EXTRA_FORMATS = [
 /** Short vertical videos. They get their own slots in the day's plan, so they aren't part of the mix. */
 export const REEL_FORMAT = "reel" as const;
 
-export const FORMATS = [...CORE_FORMATS, ...EXTRA_FORMATS, REEL_FORMAT] as const;
+/** A story told over several reels, in AI shots. Only made when asked for (/story). */
+export const SERIES_FORMAT = "series" as const;
+/** Parts in one story. */
+export const PARTS = 3;
+
+export const FORMATS = [...CORE_FORMATS, ...EXTRA_FORMATS, REEL_FORMAT, SERIES_FORMAT] as const;
 export type Format = (typeof FORMATS)[number];
 export type CoreFormat = (typeof CORE_FORMATS)[number];
 export type ExtraFormat = (typeof EXTRA_FORMATS)[number];
 
 export const isFormat = (f: unknown): f is Format => typeof f === "string" && (FORMATS as readonly string[]).includes(f);
 export const isCoreFormat = (f: unknown): f is CoreFormat => typeof f === "string" && (CORE_FORMATS as readonly string[]).includes(f);
+
+/** Formats that come out as a video. */
+export const isReel = (f: string | null | undefined) => f === REEL_FORMAT || f === SERIES_FORMAT;
 
 /** Light formats are judged on humour/originality, not on facts and specificity, and skip research. */
 export const isLight = (f: string | null | undefined) => f === "meme" || f === "random";
@@ -36,7 +44,7 @@ export type Mix = Record<ExtraFormat, number>;
 export const DEFAULT_MIX: Mix = { thread: 0.1, trending: 0.18, meme: 0.18, random: 0.14, build: 0.08 };
 
 /** Formats casual enough to be written in Hinglish. Tips, lists, threads and news stay in English so they travel globally. */
-const HINGLISH_FORMATS = new Set(["meme", "random", "trending", "take", "question", "reel"]);
+const HINGLISH_FORMATS = new Set(["meme", "random", "trending", "take", "question", "reel", "series"]);
 
 /**
  * Whether a draft is written in Hinglish. Derived from the draft id (not Math.random) so the

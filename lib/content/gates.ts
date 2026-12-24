@@ -4,7 +4,7 @@ import { slopViolations } from "./rules";
 import { tweetLength, MAX_TWEET } from "./length";
 import { codeProblems } from "./codecheck";
 import type { GateScores, Variant, SourceRef } from "../db/schema";
-import { isLight } from "../formats";
+import { isLight, isReel } from "../formats";
 import { reelProblems, reelText } from "../video/script";
 
 const criticSchema = z.object({
@@ -22,7 +22,7 @@ const criticSchema = z.object({
 });
 
 export async function critique(text: string, format?: string | null, now?: string): Promise<GateScores> {
-  const kind = format === "thread" ? "THREAD (posts separated by ---)" : format === "meme" ? "GENERAL INDIAN MEME POST, not a coding joke (judge it as humour for Indian Twitter)" : format === "random" ? "SHORT STANDALONE THOUGHT" : format === "reel" ? "SHORT VIDEO: its caption, then every line shown on screen (judge a skit as a funny scene for Indian Twitter, an explainer as clear news)" : "POST";
+  const kind = format === "thread" ? "THREAD (posts separated by ---)" : format === "meme" ? "GENERAL INDIAN MEME POST, not a coding joke (judge it as humour for Indian Twitter)" : format === "random" ? "SHORT STANDALONE THOUGHT" : format === "series" ? "STORY VIDEO, one part of three: its caption, then every line said in it (judge it as a small drama for Indian Instagram: do you need to know what happens next? An open ending is right in parts 1 and 2)" : format === "reel" ? "SHORT VIDEO: its caption, then every line shown on screen (judge a skit as a funny scene for Indian Twitter, an explainer as clear news)" : "POST";
   return llmObject({
     prefer: "groq", // a different model family than the writer catches its tics
     schema: criticSchema,
@@ -82,7 +82,7 @@ export function cheapProblems(v: Variant, ctx: { bannedPhrases: string[]; format
   if (!isLight(ctx.format) && !v.text.includes("\n") && v.text.length > 140) problems.push("one flat block: split into a hook line, 2-4 short lines, and a takeaway line");
   if (ctx.format === "thread" && (v.thread?.length ?? 0) < 2) problems.push("not a thread: add 3-6 follow-up posts");
   if (ctx.format === "meme" && v.asset?.kind !== "meme") problems.push("meme post needs a meme asset (approve, versus or dialogue)");
-  if (ctx.format === "reel") {
+  if (isReel(ctx.format)) {
     if (v.asset?.kind !== "reel") problems.push("reel post needs a reel asset (skit or explainer)");
     else problems.push(...reelProblems(v.asset));
   }
@@ -107,14 +107,14 @@ export async function runGates(
   const all = variantPosts(v).join("\n---\n") + (card ? `\n\n[${v.asset?.kind === "reel" ? "THE VIDEO, scene by scene" : "TEXT ON THE MEME CARD"}]\n${card}` : "");
   // Jokes about a real moment (a CEO's scandal, a celebrity's remark) are where made-up "facts" hurt most:
   // always fact-check them against the news they came from.
-  const topical = !!ctx.sourcesText.trim() && (ctx.format === "meme" || ctx.format === "trending" || ctx.format === "reel");
+  const topical = !!ctx.sourcesText.trim() && (ctx.format === "meme" || ctx.format === "trending" || isReel(ctx.format));
   const unsupported = await unsupportedClaims(all, ctx.sourcesText, ctx.voice, topical);
   if (unsupported.length) problems.push(`unsupported claims: ${unsupported.join("; ")}`);
 
   const scores = await critique(all, ctx.format, ctx.now);
   // A skit is a joke; an explainer is news and has to be specific.
   const skit = v.asset?.kind === "reel" && v.asset.style === "skit";
-  const light = isLight(ctx.format) || skit;
+  const light = isLight(ctx.format) || skit || ctx.format === "series";
   if (scores.human < 7) problems.push(`sounds AI-written (${scores.human}/10): ${scores.notes}`);
   if ((scores.originality ?? 10) < 6) problems.push(`generic angle (${scores.originality}/10): ${scores.notes}`);
   // Jokes and one-liners aren't meant to carry versions and numbers; they have to be funny or sharp instead.

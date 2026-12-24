@@ -13,6 +13,7 @@ import { ACCENTS, badge, card, clamp, easeInOut, easeOut, f, glyph, INK, PAPER, 
 import { loadCharacters, mascot, type Pose } from "./mascot";
 import { BPM, captionChunks, emphasised, FPS, stat, timeline, wordCues, type Station } from "./script";
 import { ffmpegPath } from "./pictures";
+import { openClip, type Clip } from "./clips";
 import { beatPulse, filmSet, loadSet, setOf, type SetName, type View } from "./sets";
 import { drawShow, focus, moments, perch, prepareShow } from "./shows";
 import { layout, outline, type Block } from "./type";
@@ -36,14 +37,14 @@ const HOP = 0.42;
 /** What a part of each picture sounds like as it arrives. */
 const SOUNDS: Record<string, Cue["sound"] | undefined> = { alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop" };
 
-export type Scene = { stations: Station[]; seconds: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The moments to average into this frame: several while the picture is whipping past. */ samplesAt: (frame: number) => number[]; /** The 3D set behind it, and how the camera sees it. */ viewAt: (frame: number) => { set: SetName; view: View }; tint: number[] };
+export type Scene = { stations: Station[]; seconds: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The moments to average into this frame: several while the picture is whipping past. */ samplesAt: (frame: number) => number[]; /** The 3D set behind it, and how the camera sees it. */ viewAt: (frame: number) => { set: SetName; view: View }; tint: number[]; /** The scene a frame belongs to, and how far into it. */ sceneAt: (frame: number) => { i: number; k: number } };
 
 /** Everything needed to draw any frame, in any order: each frame depends only on its own time. */
-export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null }): Promise<Scene> {
-  const { voice } = opts;
+export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null; /** Scenes that have a clip of their own: only words are drawn over them. */ filmed?: boolean[] }): Promise<Scene> {
+  const { voice, filmed = [] } = opts;
   const { stations, seconds } = timeline(spec, voice?.lines.map((l) => l.length / voice.rate));
   const accent = ACCENTS[opts.seed % ACCENTS.length];
-  const skit = spec.style === "skit";
+  const skit = spec.style !== "explainer";
   const hostLook = hostOf(spec);
   const { cast, speaker } = castOf(spec);
   await loadCharacters([hostLook, ...cast.map((c) => c.look)]);
@@ -56,7 +57,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const themes: Theme[] = [];
   stations.forEach((s, i) => {
     const beat = spec.scenes[i - 1];
-    themes.push(s.kind !== "beat" ? INK : skit ? { ...PAPER, dim: "#7d7263" } : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
+    themes.push(filmed[i] ? { ...INK, dim: "#d3cfdd" } : s.kind !== "beat" ? INK : skit ? { ...PAPER, dim: "#7d7263" } : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
   });
 
   const scenes = await Promise.all(stations.map(async (s, i) => {
@@ -80,6 +81,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text)) };
   }));
   const handle = opts.handle ? await outline(`@${opts.handle}`) : null;
+  const { part } = spec;
+  const parts = part ? { now: await outline(`Part ${part.n}`), next: await outline(part.n < part.of ? `Part ${part.n + 1} next` : "The end") } : null;
+  function partTag(i: number) {
+    if (!parts) return "";
+    const tag = i === last ? parts.next : parts.now;
+    const w = tag.width * 0.4 + 60;
+    return `<rect x="${f(W / 2 - w / 2)}" y="116" width="${f(w)}" height="66" rx="33" fill="${accent.main}"/>${glyph(tag.d, W / 2 - (tag.width * 40) / 200, 163, 40, accent.text)}`;
+  }
 
   const levelAt = (i: number, t: number) => loud?.[i]?.[Math.round((t - stations[i].say.start) * FPS)] ?? (t > stations[i].say.start && t < stations[i].say.end && !voice ? 0.35 + 0.3 * Math.sin(t * 17) : 0);
   /** 1 while a line is being said, easing in and out: hands and head move with it. */
@@ -257,7 +266,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const talkedAt = (i: number): Pose["mood"] => (stations[i + 1]?.kind === "end" ? "bad" : "neutral");
 
   /** How far a scene has been whipped off screen, or still has to travel to arrive. */
-  const cutsAway = (i: number) => i < last && !(skit && stations[i].kind === "beat" && stations[i + 1].kind === "beat");
+  const cutsAway = (i: number) => i < last && !filmed[i] && !filmed[i + 1] && !(skit && stations[i].kind === "beat" && stations[i + 1].kind === "beat");
   function whip(i: number, t: number) {
     const dir = i % 2 ? -1 : 1;
     const out = cutsAway(i) ? clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 3 : 0;
@@ -280,10 +289,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const age = t - land[i];
     const talkOn = skit && s.kind === "beat" && stations[i + 1].kind === "beat";
     // Scenes lift away just before the beat; a conversation keeps its stage.
-    const gone = i === last || talkOn ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
+    const gone = i === last || talkOn || filmed[i + 1] ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
     const fade = `opacity="${f(1 - gone * 0.7)}" transform="translate(${f(whip(i, t))} 0)"`;
     const out: string[] = [];
-    if (skit && s.kind === "beat") {
+    if (filmed[i]) {
+      // Words need something dark behind them, whatever the shot looks like.
+      const top = s.kind === "beat" ? 0 : 0.72;
+      out.push(`<defs><linearGradient id="dim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="${top}"/><stop offset="0.42" stop-color="#000" stop-opacity="0"/><stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="0.74" stop-color="#000" stop-opacity="0.6"/><stop offset="1" stop-color="#000" stop-opacity="0.7"/></linearGradient></defs><rect width="${W}" height="${H}" fill="url(#dim)"/>${headline(i, t)}${captions(i, t)}`);
+    } else if (skit && s.kind === "beat") {
       out.push(`<g ${fade}><g transform="${through(skitCamera(i, t))}">${duo(i, t)}</g>${captions(i, t)}</g>`);
     } else {
       const { show } = scenes[i];
@@ -293,13 +306,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
       if (show) out.push(`<g transform="${cam}">`,`<g transform="translate(${W / 2} ${f(y)}) scale(${f(SHOW_SCALE * (1 - gone * 0.08))})">${drawShow(show, { age: i ? age : age + 1, hold: s.say.end - land[i], th: themes[i], accent })}</g></g>`);
       out.push(captions(i, t), "</g>", `<g transform="${cam}">${host(i, t)}</g>`);
     }
+    out.push(partTag(i));
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">${out.join("")}</svg>`;
   };
 
   const cues: Cue[] = [];
   stations.forEach((s, i) => {
     const { show } = scenes[i];
-    if (i) cues.push({ at: land[i], sound: skit && s.kind === "beat" ? "pop" : "hop" });
+    if (i && !filmed[i]) cues.push({ at: land[i], sound: skit && s.kind === "beat" ? "pop" : "hop" });
     if (s.kind !== "beat" || !show) return;
     const { at: times } = moments(show, s.say.end - land[i]);
     const sound = SOUNDS[show.type];
@@ -311,17 +325,18 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     if (show.tone !== "neutral") cues.push({ at: pays[i] + 0.1, sound: show.tone });
   });
   const tint = [1, 3, 5].map((k) => parseInt(accent.main.slice(k, k + 2), 16));
-  return { stations, seconds, frames: Math.round(seconds * FPS), cues, svgAt, samplesAt, viewAt, tint };
+  const sceneAt = (frame: number) => { const i = at(frame / FPS); return { i, k: frame - Math.round(land[i] * FPS) }; };
+  return { stations, seconds, frames: Math.round(seconds * FPS), cues, svgAt, samplesAt, viewAt, tint, sceneAt };
 }
 
 type Places = Map<SetName, Awaited<ReturnType<typeof loadSet>>>;
 /** One finished frame: the drawing over its set. Several moments averaged, as in a camera's open shutter, when things move fast. */
-async function exposure(scene: Scene, places: Places, frame: number): Promise<Uint8Array> {
-  const moments_ = scene.samplesAt(frame);
+async function exposure(scene: Scene, places: Places, frame: number, shot?: Uint8Array): Promise<Uint8Array> {
+  const moments_ = shot ? [frame] : scene.samplesAt(frame);
   const shots = await Promise.all(moments_.map((x) => renderAsync(scene.svgAt(x), RESVG)));
   const n = shots.length;
-  const sum = n > 1 ? new Float32Array(OUT_W * OUT_H * 3) : new Uint8Array(OUT_W * OUT_H * 3);
-  for (const x of moments_) {
+  const sum = shot ?? (n > 1 ? new Float32Array(OUT_W * OUT_H * 3) : new Uint8Array(OUT_W * OUT_H * 3));
+  if (!shot) for (const x of moments_) {
     const { set, view } = scene.viewAt(x);
     filmSet(sum, places.get(set)!, view, scene.tint, OUT_W, OUT_H);
   }
@@ -348,12 +363,25 @@ const FINISH = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100[a]";
 const MIX = `[2:a]aresample=44100,highpass=f=70,acompressor=threshold=0.1:ratio=2.5:attack=8:release=120:makeup=1.6,asplit[say][key];[1:a]volume=0.55[m];[m][key]sidechaincompress=threshold=0.03:ratio=5:attack=20:release=350[duck];[say][duck]amix=inputs=2:normalize=0,${FINISH}`;
 
 /** Renders a reel to an H.264/AAC MP4 (9:16, 720×1280, 30 fps) plus a poster image. */
-export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null }): Promise<{ mp4: Uint8Array; poster: Uint8Array; seconds: number }> {
-  const scene = await buildScene(spec, opts);
+export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null; /** An MP4 for each scene that has one. */ clips?: (Uint8Array | null)[] }): Promise<{ mp4: Uint8Array; poster: Uint8Array; seconds: number }> {
+  const scene = await buildScene(spec, { ...opts, filmed: opts.clips?.map(Boolean) });
   const bin = ffmpegPath();
   const names = [...new Set(Array.from({ length: scene.frames }, (_, k) => scene.viewAt(k).set))];
   const places: Places = new Map(await Promise.all(names.map(async (n) => [n, await loadSet(n)] as const)));
   const dir = await mkdtemp(path.join(tmpdir(), "reel-"));
+  const clips = new Map<number, Clip>();
+  /** The clip's own picture for a frame. Asked for in order. */
+  async function shotAt(frame: number) {
+    const { i, k } = scene.sceneAt(frame);
+    const bytes = opts.clips?.[i];
+    if (!bytes) return undefined;
+    if (!clips.has(i)) {
+      const file = path.join(dir, `c${i}.mp4`);
+      await writeFile(file, bytes);
+      clips.set(i, openClip(file, OUT_W, OUT_H, FPS));
+    }
+    return clips.get(i)!.frame(k);
+  }
   try {
     const music = path.join(dir, "m.wav");
     const speech = path.join(dir, "s.wav");
@@ -385,9 +413,11 @@ export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: 
       // On a slow machine, 15 drawings a second beats running out of time and having no video.
       const behind = f >= FPS && ((Date.now() - began) / f) * scene.frames > BUDGET_MS;
       const drawn = new Map<number, Promise<Uint8Array>>();
+      const shots: (Uint8Array | undefined)[] = [];
+      for (let k = 0; k < Math.min(width, scene.frames - f); k++) shots.push(await shotAt(f + k));
       const batch = await Promise.all(Array.from({ length: Math.min(width, scene.frames - f) }, (_, k) => {
         const from = behind ? k - (k % 2) : k;
-        if (!drawn.has(from)) drawn.set(from, exposure(scene, places, f + from));
+        if (!drawn.has(from)) drawn.set(from, exposure(scene, places, f + from, shots[from]));
         return drawn.get(from)!;
       }));
       for (const pixels of batch) {
@@ -399,6 +429,7 @@ export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: 
     await promisify(execFile)(bin, ["-y", "-loglevel", "error", "-ss", "0.8", "-i", mp4, "-frames:v", "1", png]);
     return { mp4: new Uint8Array(await readFile(mp4)), poster: new Uint8Array(await readFile(png)), seconds: scene.seconds };
   } finally {
+    for (const c of clips.values()) c.close();
     await rm(dir, { recursive: true, force: true });
   }
 }

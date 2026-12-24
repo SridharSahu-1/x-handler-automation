@@ -5,8 +5,9 @@ import { getSettings } from "@/lib/settings";
 import type { Format } from "@/lib/formats";
 import { getStepMetadata, RetryableError } from "workflow";
 import { start } from "workflow/api";
-import { planTopic, researchDraft, writeDraft, reviewVariant, polishDraft, voiceDraft, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
+import { planTopic, researchDraft, writeDraft, reviewVariant, polishDraft, voiceDraft, countShots, startShot, keepShots, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
 import { retryDelay } from "@/lib/llm";
+import { checkClip } from "@/lib/video/agnes";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
 import { sendDraftCard, notify } from "@/lib/telegram/send";
 import { publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publisher";
@@ -109,6 +110,26 @@ export async function voiceDraftStep(draftId: number) {
   await voiceDraft(draftId);
 }
 voiceDraftStep.maxRetries = 1;
+
+// Filming a story: asking and checking are quick steps, the waiting in between is the workflow's.
+export async function countShotsStep(draftId: number) {
+  "use step";
+  return countShots(draftId);
+}
+export async function startShotStep(draftId: number, i: number, frame?: string) {
+  "use step";
+  return startShot(draftId, i, frame);
+}
+// Asked twice, it would be filmed twice.
+startShotStep.maxRetries = 0;
+export async function checkShotStep(id: string) {
+  "use step";
+  return checkClip(id);
+}
+export async function keepShotsStep(draftId: number, shots: (string | null)[]) {
+  "use step";
+  await keepShots(draftId, shots);
+}
 
 export async function finishDraftStep(draftId: number) {
   "use step";

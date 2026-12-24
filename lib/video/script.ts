@@ -64,6 +64,7 @@ export function reelProblems(spec: ReelSpec): string[] {
     if ((s.title?.length ?? 0) > 36) out.push(`reel scene ${i + 1} headline too long (${s.title!.length}/36 characters)`);
     if (s.show?.type !== "source") s.show?.items.forEach((t) => t.length > 26 && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/26 characters)`));
   });
+  if (spec.style === "story" && (!spec.hookShot || !spec.endShot || spec.scenes.some((s) => !s.shot))) out.push("story needs `hookShot`, `endShot` and a `shot` for every scene");
   if (spec.end.length > 65) out.push(`reel ending too long (${spec.end.length}/65 characters)`);
   // Spoken lines are said to a friend: nobody says "max_tokens" or "JSON schema" with brackets out loud.
   for (const t of [spec.hook, ...spec.scenes.map((s) => s.text), spec.end]) {
