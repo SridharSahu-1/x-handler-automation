@@ -1,3 +1,4 @@
+import { PROVIDERS, type ProviderName } from "./llm/providers";
 import { eq } from "drizzle-orm";
 import { db, schema } from "./db";
 
@@ -19,7 +20,7 @@ export type Settings = {
   reelsPerDay: number;
   styleCard: string;
   bannedPhrases: string[];
-  llmOrder: ("gemini" | "groq" | "openrouter")[];
+  llmOrder: ProviderName[];
   searchOrder: ("tavily" | "exa" | "serper")[];
   dailyXReadBudget: number;
   replySuggestionsPerDay: number;
@@ -59,7 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   reelsPerDay: 1,
   styleCard: "",
   bannedPhrases: [],
-  llmOrder: ["gemini", "groq", "openrouter"],
+  llmOrder: [...PROVIDERS],
   searchOrder: ["tavily", "exa", "serper"],
   dailyXReadBudget: 30,
   replySuggestionsPerDay: 20,

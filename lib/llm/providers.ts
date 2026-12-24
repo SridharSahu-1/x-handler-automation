@@ -4,14 +4,18 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel, EmbeddingModel } from "ai";
 import { optionalEnv } from "../env";
 
-export type ProviderName = "gemini" | "groq" | "openrouter";
+/** In default fallback order. Each is a separate company with its own free quota: a second key at the same one adds nothing. */
+export const PROVIDERS = ["gemini", "groq", "mistral", "openrouter", "extra"] as const;
+export type ProviderName = (typeof PROVIDERS)[number];
 
 const DEFAULT_MODELS: Record<ProviderName, string> = {
   gemini: "gemini-3.5-flash,gemini-3.5-flash-lite",
   groq: "openai/gpt-oss-120b,openai/gpt-oss-20b",
+  mistral: "mistral-large-latest,mistral-medium-latest",
+  extra: "",
   openrouter: "nvidia/nemotron-3-ultra-550b-a55b:free,google/gemma-4-31b-it:free",
 };
-const MODEL_ENV: Record<ProviderName, string> = { gemini: "GEMINI_MODEL", groq: "GROQ_MODEL", openrouter: "OPENROUTER_MODEL" };
+const MODEL_ENV: Record<ProviderName, string> = { gemini: "GEMINI_MODEL", groq: "GROQ_MODEL", mistral: "MISTRAL_MODEL", extra: "EXTRA_LLM_MODEL", openrouter: "OPENROUTER_MODEL" };
 
 /**
  * The provider's models in fallback order. *_MODEL may be a comma-separated list: free tiers
@@ -43,6 +47,16 @@ function factory(name: ProviderName): ((id: string) => LanguageModel) | null {
       return apiKey
         ? createOpenAICompatible({ name: "openrouter", baseURL: "https://openrouter.ai/api/v1", apiKey, supportsStructuredOutputs: true })
         : null;
+    }
+    case "mistral": {
+      const apiKey = optionalEnv("MISTRAL_API_KEY");
+      return apiKey ? createOpenAICompatible({ name: "mistral", baseURL: "https://api.mistral.ai/v1", apiKey, supportsStructuredOutputs: true }) : null;
+    }
+    case "extra": {
+      // Any other service that speaks the OpenAI format.
+      const apiKey = optionalEnv("EXTRA_LLM_API_KEY");
+      const baseURL = optionalEnv("EXTRA_LLM_BASE_URL");
+      return apiKey && baseURL ? createOpenAICompatible({ name: "extra", baseURL, apiKey, supportsStructuredOutputs: true }) : null;
     }
   }
 }

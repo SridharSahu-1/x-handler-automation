@@ -11,6 +11,9 @@ export const ACCENTS: Accent[] = [
   { main: "#0ea66b", text: "#ffffff", glow: "#0f5a6e" },
   { main: "#f03e5f", text: "#ffffff", glow: "#6b2360" },
 ];
+/** The size of a photo on the 1080-wide canvas. */
+export const PHOTO_W = 840;
+export const PHOTO_H = 660;
 export const BAD = "#f0384f";
 export const GOOD = "#12a866";
 

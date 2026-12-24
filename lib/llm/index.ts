@@ -1,6 +1,6 @@
 import { generateText, Output, embed, isStepCount, type ToolSet, type LanguageModel } from "ai";
 import type { z } from "zod";
-import { languageModels, embeddingModel, type ProviderName } from "./providers";
+import { languageModels, embeddingModel, PROVIDERS, type ProviderName } from "./providers";
 import { getSetting } from "../settings";
 import { log } from "../log";
 import { isMock, mockObject, mockText } from "./mock";
@@ -11,11 +11,14 @@ type Common = {
   /** Put this provider first (e.g. the critic prefers a different model family than the writer). */
   prefer?: ProviderName;
   temperature?: number;
+  /** JPEGs to look at. Only Gemini's free models can see, so the others are skipped. */
+  images?: Uint8Array[];
 };
 
 async function chain(prefer?: ProviderName): Promise<ProviderName[]> {
-  const order = await getSetting("llmOrder").catch(() => ["gemini", "groq", "openrouter"] as ProviderName[]);
-  return prefer ? [prefer, ...order.filter((p) => p !== prefer)] : order;
+  const saved = await getSetting("llmOrder").catch(() => [] as ProviderName[]);
+  // A provider added since the order was saved still gets used, after the ones you ordered.
+  return [...new Set([...(prefer ? [prefer] : []), ...saved.filter((p) => PROVIDERS.includes(p)), ...PROVIDERS])];
 }
 
 // Free tiers run out (daily quota) or get overloaded. Retrying those on every call burns the
@@ -48,9 +51,9 @@ export function retryDelay(message: string, attempt: number): number {
 }
 
 /** Runs the request against each configured provider's models until one succeeds. */
-async function withFallback<T>(prefer: ProviderName | undefined, fn: (model: LanguageModel) => Promise<T>): Promise<T> {
+async function withFallback<T>(prefer: ProviderName | undefined, fn: (model: LanguageModel) => Promise<T>, only?: ProviderName): Promise<T> {
   const errors: string[] = [];
-  const all = (await chain(prefer)).flatMap((p) => languageModels(p).map((m) => ({ ...m, key: `${p}:${m.id}` })));
+  const all = (only ? [only] : await chain(prefer)).flatMap((p) => languageModels(p).map((m) => ({ ...m, key: `${p}:${m.id}` })));
   const ready = all.filter((m) => (cooldownUntil.get(m.key) ?? 0) <= Date.now());
   // If every model is cooling down, try them all anyway rather than fail outright.
   for (const m of ready.length ? ready : all) {
@@ -89,13 +92,15 @@ export async function llmObject<S extends z.ZodType>(opts: Common & { schema: S 
     const res = await generateText({
       model,
       system: opts.system,
-      prompt: opts.prompt,
+      ...(opts.images?.length
+        ? { messages: [{ role: "user" as const, content: [...opts.images.map((data) => ({ type: "file" as const, mediaType: "image/jpeg", data })), { type: "text" as const, text: opts.prompt }] }] }
+        : { prompt: opts.prompt }),
       temperature: opts.temperature,
       output: Output.object({ schema: opts.schema }),
       maxRetries: 1,
     });
     return res.output as z.infer<S>;
-  });
+  }, opts.images?.length ? "gemini" : undefined);
 }
 
 export async function embedText(text: string): Promise<number[] | null> {

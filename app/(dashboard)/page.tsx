@@ -31,6 +31,7 @@ async function Overview() {
   const providers = [
     ["Gemini", optionalEnv("GOOGLE_GENERATIVE_AI_API_KEY")],
     ["Groq", optionalEnv("GROQ_API_KEY")],
+    ["Mistral", optionalEnv("MISTRAL_API_KEY")],
     ["OpenRouter", optionalEnv("OPENROUTER_API_KEY")],
     ["Tavily", optionalEnv("TAVILY_API_KEY")],
     ["Exa", optionalEnv("EXA_API_KEY")],

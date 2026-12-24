@@ -51,7 +51,7 @@ export function spokenLines(spec: ReelSpec): SpokenLine[] {
 
 /** Everything the viewer reads and hears, for the critic and the fact-checker. */
 export function reelText(spec: ReelSpec): string {
-  return [spec.hook, ...spec.scenes.map((s) => `${s.label ? `${s.label}: ` : ""}${s.text}${s.title ? ` [headline: ${s.title}]` : ""}${s.show?.items.length ? ` [on screen: ${s.show.items.join(" / ")}]` : ""}`), spec.end].join("\n");
+  return [spec.hook, ...spec.scenes.map((s) => `${s.label ? `${s.label}: ` : ""}${s.text}${s.title ? ` [headline: ${s.title}]` : ""}${s.show?.items.length ? (s.show.type === "photo" ? ` [stock photo: ${s.show.items[0]}]` : ` [on screen: ${s.show.items.join(" / ")}]`) : ""}`), spec.end].join("\n");
 }
 
 /** Problems with a script that need no LLM. */
@@ -62,7 +62,7 @@ export function reelProblems(spec: ReelSpec): string[] {
   spec.scenes.forEach((s, i) => {
     if (s.text.length > 65) out.push(`reel scene ${i + 1} too long to say in one breath (${s.text.length}/65 characters)`);
     if ((s.title?.length ?? 0) > 36) out.push(`reel scene ${i + 1} headline too long (${s.title!.length}/36 characters)`);
-    if (s.show?.type !== "source") s.show?.items.forEach((t) => t.length > 26 && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/26 characters)`));
+    if (s.show?.type !== "source" && s.show?.type !== "photo") s.show?.items.forEach((t) => t.length > 26 && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/26 characters)`));
   });
   if (spec.end.length > 65) out.push(`reel ending too long (${spec.end.length}/65 characters)`);
   // Spoken lines are said to a friend: nobody says "max_tokens" or "JSON schema" with brackets out loud.

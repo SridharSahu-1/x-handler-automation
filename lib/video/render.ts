@@ -13,6 +13,7 @@ import { ICONS } from "./icons";
 import { ACCENTS, badge, card, clamp, easeInOut, easeOut, f, glyph, INK, PAPER, pop, type Theme } from "./look";
 import { mascot, type Pose } from "./mascot";
 import { BPM, captionChunks, emphasised, FPS, stat, timeline, wordCues, type Station } from "./script";
+import type { Photos } from "./photos";
 import { drawShow, focus, moments, perch, prepareShow } from "./shows";
 import { layout, outline, type Block } from "./type";
 import { envelope, type Voice } from "./voice";
@@ -36,12 +37,12 @@ const GLOW_H = 160;
 const LEAVE = 0.2;
 const HOP = 0.42;
 /** What a part of each picture sounds like as it arrives. */
-const SOUNDS: Record<string, Cue["sound"] | undefined> = { alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop" };
+const SOUNDS: Record<string, Cue["sound"] | undefined> = { photo: "swipe", alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop" };
 
 export type Scene = { stations: Station[]; seconds: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The backdrop behind it: GLOW_W×GLOW_H RGB. */ glowAt: (frame: number) => Uint8Array };
 
 /** Everything needed to draw any frame, in any order: each frame depends only on its own time. */
-export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null }): Promise<Scene> {
+export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null; photos?: Photos }): Promise<Scene> {
   const { voice } = opts;
   const { stations, seconds } = timeline(spec, voice?.lines.map((l) => l.length / voice.rate));
   const accent = ACCENTS[opts.seed % ACCENTS.length];
@@ -78,7 +79,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const titleWords = beat.title?.trim().split(/\s+/).filter(Boolean) ?? [];
     const strong = emphasised(titleWords, beat.emphasis);
     const head = titleWords.length && !skit ? await layout(titleWords.join(" "), { width: 880, lines: 2, max: 84, min: 54, face: (n) => (strong.has(n) ? "serif" : "bold") }) : null;
-    return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text)) };
+    return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text), opts.photos?.get(i - 1)) };
   }));
   const handle = opts.handle ? await outline(`@${opts.handle}`) : null;
 
@@ -336,7 +337,7 @@ const FINISH = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=44100[a]";
 const MIX = `[2:a]aresample=44100,highpass=f=70,acompressor=threshold=0.1:ratio=2.5:attack=8:release=120:makeup=1.6,asplit[say][key];[1:a]volume=0.55[m];[m][key]sidechaincompress=threshold=0.03:ratio=5:attack=20:release=350[duck];[say][duck]amix=inputs=2:normalize=0,${FINISH}`;
 
 /** Renders a reel to an H.264/AAC MP4 (9:16, 720×1280, 30 fps) plus a poster image. */
-export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null }): Promise<{ mp4: Uint8Array; poster: Uint8Array; seconds: number }> {
+export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null; photos?: Photos }): Promise<{ mp4: Uint8Array; poster: Uint8Array; seconds: number }> {
   const scene = await buildScene(spec, opts);
   const bin = process.env.FFMPEG_PATH || ffmpegStatic;
   if (!bin) throw new Error("ffmpeg isn't available on this platform (set FFMPEG_PATH)");

@@ -14,6 +14,7 @@ import { runGates, sourcesToText } from "./gates";
 import { maxSimilarity, recentPostEmbeddings } from "./novelty";
 import { renderAsset } from "../assets/render";
 import { storePng, storeFile } from "../assets/store";
+import { doctorReel } from "./reel-doctor";
 import type { Variant, SourceRef, AssetSpec } from "../db/schema";
 import { tweetLength, MAX_TWEET } from "./length";
 import { log } from "../log";
@@ -320,12 +321,28 @@ export function withSourceLink(v: Variant, url: string | undefined, placement: "
   return { ...v, selfReply: v.selfReply ? `${v.selfReply}\n\n${url}` : url };
 }
 
-/** Stage 4: best variant first, source link, images, hand over for approval. */
+/** Best first: passing variants, then by critic score. */
+const rank = (v: Variant) => (v.problems?.length ? 0 : 100) + (v.scores ? v.scores.human + v.scores.value + v.scores.specificity - v.scores.reportRisk : 0);
+
+/** Stage 4, reels only: tries other openings and endings on the script that will be rendered. Never fails a draft. */
+export async function polishDraft(draftId: number) {
+  const d = await loadDraft(draftId);
+  if (d.format !== "reel" || d.variants.some((v) => v.polished)) return;
+  const best = [...d.variants].sort((a, b) => rank(b) - rank(a))[0];
+  if (best?.asset?.kind !== "reel") return;
+  try {
+    const asset = await doctorReel(best, await draftContext(d));
+    const variants = d.variants.map((v) => (v === best ? { ...v, asset, polished: true } : v));
+    await db().update(schema.drafts).set({ variants, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
+  } catch (e) {
+    await log("reel", `script doctor skipped for draft ${draftId}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`, { level: "warn" });
+  }
+}
+
+/** Stage 5: best variant first, source link, images, hand over for approval. */
 export async function finishDraft(draftId: number) {
   const d = await loadDraft(draftId);
   const s = await getSettings();
-  // Best first: passing variants, then by critic score.
-  const rank = (v: Variant) => (v.problems?.length ? 0 : 100) + (v.scores ? v.scores.human + v.scores.value + v.scores.specificity - v.scores.reportRisk : 0);
   // Jokes and one-liners don't cite sources: a link would kill the joke and the reach.
   const source = isLight(d.format) || d.format === "reel" ? undefined : d.sources[0]?.url;
   const ranked = [...d.variants].sort((a, b) => rank(b) - rank(a));
@@ -352,9 +369,10 @@ export async function finishDraft(draftId: number) {
           else delete sc.show;
         }
         const { speak } = await import("../video/voice");
-        const voice = await speak(v.asset);
+        const { findPhotos } = await import("../video/photos");
+        const [voice, photos] = await Promise.all([speak(v.asset), findPhotos(v.asset)]);
         v.voiceless = !voice;
-        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice });
+        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, photos });
         v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
         v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
         await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${voice ? "with voice" : "music only"}`);
@@ -392,6 +410,7 @@ export async function buildDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
   try {
     const count = await writeDraft(draftId);
     for (let i = 0; i < count; i++) await reviewVariant(draftId, i);
+    await polishDraft(draftId);
     return await finishDraft(draftId);
   } catch (e) {
     await failDraft(draftId, e);

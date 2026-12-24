@@ -9,6 +9,7 @@ import {
   researchDraftStep,
   writeDraftStep,
   reviewVariantStep,
+  polishDraftStep,
   finishDraftStep,
   failDraftStep,
   presentStep,
@@ -34,6 +35,7 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
   try {
     const count = await writeDraftStep(draftId);
     for (let i = 0; i < count; i++) await reviewVariantStep(draftId, i);
+    await polishDraftStep(draftId);
     return await finishDraftStep(draftId);
   } catch (e) {
     await failDraftStep(draftId, e instanceof Error ? e.message : String(e));

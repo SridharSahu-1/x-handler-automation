@@ -87,7 +87,7 @@ async function Body() {
       </Card>
       <Card title="Providers & budget">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="LLM order" hint="Comma separated: gemini, groq, openrouter"><input name="llmOrder" defaultValue={s.llmOrder.join(", ")} className={inputCls} /></Field>
+          <Field label="LLM order" hint="Comma separated: gemini, groq, mistral, openrouter, extra"><input name="llmOrder" defaultValue={s.llmOrder.join(", ")} className={inputCls} /></Field>
           <Field label="Search order" hint="Comma separated: tavily, exa, serper"><input name="searchOrder" defaultValue={s.searchOrder.join(", ")} className={inputCls} /></Field>
           <Field label="Daily X read budget (posts)" hint="Paid X API only: reply suggestions read ~5 posts per target account at ~$0.005 each. Free mode finds posts through Exa instead."><input name="dailyXReadBudget" type="number" defaultValue={s.dailyXReadBudget} className={inputCls} /></Field>
           <Field label="Reply suggestions per day"><input name="replySuggestionsPerDay" type="number" defaultValue={s.replySuggestionsPerDay} className={inputCls} /></Field>

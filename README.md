@@ -54,6 +54,13 @@ each line out (the real article highlighted, an AI chat, a flow, cards, an app w
 rising or falling line, amounts that count up). It posts to X and Threads, and to
 Instagram when you connect it in Buffer and switch it on in Settings.
 
+**Script doctor:** the best script then gets 6 more openings and 4 more endings; a different model picks, may reword two
+lines, and the result has to pass the same checks and fact-check again, or the reviewed script stays (`lib/content/reel-doctor.ts`).
+
+**Photos:** explainers can show up to two real photographs, from [Openverse](https://openverse.org) (no key). Only public
+domain and CC BY pictures are used, with the credit drawn on the frame, and Gemini looks at the candidates first: if none
+fits, the scene uses an icon (`lib/video/photos.ts`).
+
 **Voice:** every line is spoken by Gemini's text-to-speech (one female and one male voice, with acting directions from the
 script), using the Gemini key you already have. A reel is a single request, because the free tier allows only a few a day;
 when both models are used up the reel has music only and the Telegram card says so. `GEMINI_TTS_MODEL` changes the models.
@@ -111,7 +118,8 @@ fastest way to get a new account locked. The app never does it.
 1. **Accounts and keys** (all free):
    - **Posting**: a free Buffer account with your X account connected, then an API key (see above). Or skip it and use manual mode.
    - **Telegram**: talk to @BotFather → `/newbot` → token. Message your bot once, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` to read your chat id.
-   - **Gemini**: aistudio.google.com → API key. **Groq**: console.groq.com. **OpenRouter** (fallback): openrouter.ai.
+   - **Gemini**: aistudio.google.com → API key. **Groq**: console.groq.com. **OpenRouter** (fallback): openrouter.ai. **Mistral** (optional, more free capacity): console.mistral.ai.
+     More providers add capacity; more keys for the same one don't (limits are per project or organisation).
    - **Tavily** (search, 1,000/month free). Optional: Exa, Serper.
 2. **Vercel**: import this repo, then add **Neon Postgres** and a **public Blob store** from the Marketplace (they set `DATABASE_URL` and `BLOB_READ_WRITE_TOKEN`).
 3. For dashboard Telegram login, set `TELEGRAM_BOT_USERNAME` to your bot's username (without `@`) and `TELEGRAM_CHAT_ID` to your own **private** chat id. In @BotFather use `/setdomain`, choose that same bot, and link the deployed dashboard domain. Login must use that domain and the same Telegram account. Preview deployment domains need their own domain configuration. If the widget is blocked or the domain is not configured, send `/login` to your bot for a private sign-in link valid for 5 minutes; set `APP_URL` to the deployed dashboard URL.
@@ -162,7 +170,7 @@ app/(dashboard)/   overview, drafts, posts, analytics, calendar, trends, replies
 app/api/           telegram webhook, cron (daily/weekly), auth, one-time setup
 workflows/         dayPlan (the 3 slots), dailyPost (durable approval + posting + metrics), replySuggestions, weeklyDigest
 lib/content/       rules (anti-slop), gates (fact-check, critic), draft, research, bandit, novelty, voice
-lib/llm/           Gemini → Groq → OpenRouter fallback chain (+ mock)
+lib/llm/           Gemini → Groq → Mistral → OpenRouter → extra fallback chain (+ mock)
 lib/research/      Tavily → Exa → Serper search chain, Jina Reader
 lib/trends/        free trend sources + scoring
 lib/publisher/     how posts reach X: Buffer (free) · manual handoff (free) · X API (paid)

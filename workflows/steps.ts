@@ -5,7 +5,7 @@ import { getSettings } from "@/lib/settings";
 import type { Format } from "@/lib/formats";
 import { getStepMetadata, RetryableError } from "workflow";
 import { start } from "workflow/api";
-import { planTopic, researchDraft, writeDraft, reviewVariant, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
+import { planTopic, researchDraft, writeDraft, reviewVariant, polishDraft, finishDraft, failDraft, type TopicPlan } from "@/lib/content/pipeline";
 import { retryDelay } from "@/lib/llm";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
 import { sendDraftCard, notify } from "@/lib/telegram/send";
@@ -96,6 +96,13 @@ export async function reviewVariantStep(draftId: number, index: number) {
   return waitOutLimits(() => reviewVariant(draftId, index));
 }
 reviewVariantStep.maxRetries = 5;
+
+export async function polishDraftStep(draftId: number) {
+  "use step";
+  await polishDraft(draftId);
+}
+// An extra: if it's cut short, the reel goes ahead with the script it has.
+polishDraftStep.maxRetries = 1;
 
 export async function finishDraftStep(draftId: number) {
   "use step";
