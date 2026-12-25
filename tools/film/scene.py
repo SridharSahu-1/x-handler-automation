@@ -333,7 +333,7 @@ class Head:
             top = math.radians(52 - 74 * lid) + .10 * sad * s * -np.cos(al)
             bot = math.radians(-46 + 26 * max(squint, lid * .7))
             move(up, np.concatenate([arc(top + (1.95 - top) * w, .222) for w in np.linspace(0, 1, 14)]))
-            move(lo, np.concatenate([arc(bot + (-1.95 - bot) * w, .218) for w in np.linspace(0, 1, 10)]))
+            move(lo, np.concatenate([arc(bot + (-1.95 - bot) * w, .212) for w in np.linspace(0, 1, 10)]))
             line = (np.stack([-np.cos(al) * .232, -np.sin(al) * np.cos(top) * .232, np.sin(al) * np.sin(top) * .232], -1) + e)[4:29]
             move(lash, loft(line, caps(.017 if self.k["who"] == "mummy" else .011, 25, .3, .3), caps(.017, 25, .3, .3), V(0, 0, 1), 8))
             place(self.glints[i], R, c + R @ (e + V(-.055, -.197, .075)) * r, r * (1 - ease(lid * 1.6)))
@@ -348,18 +348,22 @@ class Head:
         arch = np.sqrt(np.clip(1 - p * p, 0, 1))
         vc = -.44
         top = vc + .13 * smile * p * p + o * .22 * arch + .012 * np.exp(-(p / .35) ** 2) * (1 - open_) * 0
-        bot = vc + .13 * smile * p * p - o * .78 * arch
+        bot = vc + .13 * smile * p * p - (o * .78 + .009) * arch   # shut lips still leave a dark line
         patch = lambda a, b, ww, h: np.concatenate([self.surf(w * ww * p, a + (b - a) * q, jaw) * h for q in np.linspace(0, 1, 9)])
         move(self.mouth[0], patch(top, bot, 1, 1.004))
-        tooth = np.minimum(np.abs(top - bot) * .34, .07)
+        tooth = np.minimum(np.clip(np.abs(top - bot) - .03, 0, 1) * .42, .07)
         move(self.mouth[1], patch(top, top - tooth, .97, 1.010))
         tg = (top - bot) * .42 * np.clip(1 - (p / .72) ** 2, 0, 1)
         move(self.mouth[2], patch(bot + tg, bot, .97, 1.008))
         ang = np.linspace(0, 2 * np.pi, 73)
         pu = np.cos(ang)
         vv = np.where(np.sin(ang) >= 0, np.interp(pu, p, top), np.interp(pu, p, bot))
-        t = self.k["lipr"]
-        q = loft(self.surf(w * pu, vv, jaw) * 1.008, t, t, self.surf(w * pu, vv, jaw), 12)
+        # Lips lie almost flat on the face, full in the middle and thin at the corners, outside the opening.
+        up = np.sin(ang) >= 0
+        t = self.k["lipr"] * np.where(up, .85, 1.1) * (.22 + .78 * np.clip(1 - pu * pu, 0, 1) ** .6)
+        vv = vv + np.where(up, .75, -.75) * t
+        base = self.surf(w * pu, vv, jaw)
+        q = loft(base * 1.002, .010, t, base, 12)
         move(self.lip, q)
         for x in self.parts:
             if x not in self.glints:
@@ -639,10 +643,10 @@ bpy.context.scene.view_settings.exposure = -.12
 shared = dict(
     eye=eye_mat(), glint=mat("glint", "#ffffff", .2, emit=3), mouth=mat("mouth", "#3a0a0e", .6), teeth=mat("teeth", "#fbf7ef", .25, coat=.5),
     tongue=mat("tongue", "#d9606a", .4, sss=.2), white=mat("white", "#f6f3ec", .6), gold=mat("gold", "#e8b04a", .28, metal=1), red=mat("red", "#c3122f", .3, coat=.5), lash=mat("lash", "#120a08", .6))
-mummy = Person(dict(shared, who="mummy", R=.265, skin=mat("skinM", "#c98a5e", .48, sss=.22), hair=mat("hairM", "#17100e", .32, coat=.35), brow=.028, lip=mat("lipM", "#b8434e", .35, coat=.3, sss=.1), lipr=.021,
+mummy = Person(dict(shared, who="mummy", R=.265, skin=mat("skinM", "#c98a5e", .48, sss=.22), hair=mat("hairM", "#17100e", .32, coat=.35), brow=.028, lip=mat("lipM", "#a4484a", .62, sss=.2, spec=.2), lipr=.026,
     top=mat("blouse", "#f0a91c", .7, sheen=.3, bump=("noise", 320, .3)), trim=shared["gold"], bangle=mat("bangle", "#c3122f", .15, coat=1), saree=mat("saree", "#c2185b", .5, sheen=.4, bump=("noise", 380, .25)), border=mat("border", "#e0a83c", .35, metal=.7, bump=("noise", 160, .5)),
     torso=.36, shoulder=.135, arm=(.205, .20), hand=1.05))
-son = Person(dict(shared, who="son", R=.255, skin=mat("skinS", "#c08258", .5, sss=.22), hair=mat("hairS", "#1a100c", .38, coat=.3), brow=.034, lip=mat("lipS", "#a85f4a", .45, sss=.15), lipr=.013,
+son = Person(dict(shared, who="son", R=.255, skin=mat("skinS", "#c08258", .5, sss=.22), hair=mat("hairS", "#1a100c", .38, coat=.3), brow=.034, lip=mat("lipS", "#94523c", .65, sss=.2, spec=.2), lipr=.015,
     top=mat("hoodie", "#f07a1d", .9, sheen=.6, bump=("noise", 300, .5)), trim=mat("rib", "#d9650f", .9, sheen=.4, bump=("wave", 90, .6)), jeans=mat("jeans", "#2c4a7c", .85, bump=("noise", 420, .5)), shoe=mat("shoe", "#d8342f", .5, coat=.2),
     torso=.33, shoulder=.14, arm=(.19, .19), hand=1.0))
 
@@ -728,7 +732,7 @@ def pose(frame):
     # her hands: [wrist, fingers' direction, palm's direction, curl]
     gd = nrm(K(t, (0, (1, -.25, 0)), (WALK, (1, -.25, 0)), (TURN + .2, (.1, -1, 0)), (T1, (.2, -1, 0)), (T1 + .7, (1, -.25, 0)), (20, (1, -.25, 0))))
     gn = nrm(K(t, (0, (.0, 1, 0)), (WALK, (.0, 1, 0)), (TURN + .2, (-1, 0, 0)), (T1, (-1, 0, 0)), (T1 + .7, (-.2, -1, 0)), (20, (-.2, -1, 0))))
-    far = C - gd * .05 - gn * .052                    # the hand with the cup
+    far = C - gd * .05 - gn * .052 + V(0, 0, -.024)                    # the hand with the cup
     lap = P + V(.10, -.30, .13)
     let = ease((t - GIVE - .28) / .55)
     L = far + (lap - far) * let + V(-.05, 0, .03) * math.sin(let * math.pi)

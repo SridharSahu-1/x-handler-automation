@@ -1,4 +1,4 @@
-"""Runs on Modal: Blender on a GPU for the pictures, Rhubarb for the mouth shapes. See README.md."""
+"""Runs on Modal: Blender for the pictures, Rhubarb for the mouth shapes. See README.md."""
 import modal
 
 RHUBARB = "https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.13.0/Rhubarb-Lip-Sync-1.13.0-Linux.zip"
@@ -20,12 +20,11 @@ def lips(wav: bytes) -> list:
     return [[c["start"], c["end"], c["value"]] for c in json.loads(out)["mouthCues"]]
 
 
-# GPUs need a payment card on the Modal account; processors don't. The caps keep a mistake cheap.
+# The caps on machines keep a mistake cheap.
 CORES = 8
 
 
-@app.function(cpu=CORES, memory=6144, timeout=1200, max_containers=40, scaledown_window=10)
-def render(scene: str, data: dict, frames: list, width: int, height: int, samples: int) -> list:
+def draw(scene, data, frames, width, height, samples, gpu):
     """Runs `scene` (the text of scene.py) once, then draws each frame. Returns [frame, jpeg, seconds]."""
     import time
     import bpy
@@ -33,13 +32,24 @@ def render(scene: str, data: dict, frames: list, width: int, height: int, sample
     s = bpy.context.scene
     s.render.engine = "CYCLES"
     c = s.cycles
-    c.device = "CPU"
-    s.render.threads_mode = "FIXED"
-    s.render.threads = CORES
+    c.device = "GPU" if gpu else "CPU"
+    if gpu:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        # Modal's machines offer CUDA only (Dec 2026); OptiX is faster where it exists.
+        for kind in ("OPTIX", "CUDA"):
+            prefs.compute_device_type = kind
+            prefs.refresh_devices()
+            for d in prefs.devices:
+                d.use = d.type == kind
+            if any(d.use for d in prefs.devices):
+                break
+        else:  # Blender would quietly use the processor at the price of a GPU.
+            raise RuntimeError("No GPU: " + str([(d.name, d.type) for d in prefs.devices]))
     c.samples = samples
     c.use_adaptive_sampling = True
     c.use_denoising = True
     c.denoiser = "OPENIMAGEDENOISE"
+    c.denoising_use_gpu = gpu
     c.max_bounces = 6
     s.render.use_persistent_data = True
     s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage = width, height, 100
@@ -55,3 +65,23 @@ def render(scene: str, data: dict, frames: list, width: int, height: int, sample
         bpy.ops.render.render(write_still=True)
         out.append([f, open("/tmp/f.jpg", "rb").read(), round(time.time() - t, 2)])
     return out
+
+
+@app.function(cpu=CORES, memory=6144, timeout=1200, max_containers=40, scaledown_window=10)
+def render(*job) -> list:
+    return draw(*job, False)
+
+
+@app.function(gpu="T4", cpu=2, memory=6144, timeout=1200, max_containers=8, scaledown_window=10)
+def render_t4(*job) -> list:
+    return draw(*job, True)
+
+
+@app.function(gpu="L4", cpu=2, memory=6144, timeout=1200, max_containers=8, scaledown_window=10)
+def render_l4(*job) -> list:
+    return draw(*job, True)
+
+
+@app.function(gpu="A10G", cpu=2, memory=6144, timeout=1200, max_containers=8, scaledown_window=10)
+def render_a10(*job) -> list:
+    return draw(*job, True)
