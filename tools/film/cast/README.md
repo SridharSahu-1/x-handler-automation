@@ -23,3 +23,12 @@ Real human movement comes from Anderson Rohr's free packs 03 and 07 (not in git:
     modal run lab.py::film --script dress.py,duo.py,act.py,shot1.py --out frames --frames 204 --samples 28 --width 1080
 
 Captions, voices and music: `../text.ts` and `../finish.sh`, as before.
+
+## Acting (shot 2)
+
+Recorded gestures did not match the words, so `play.py` acts a planned performance instead: each gesture, look and expression is keyed to a
+word, and the recording only adds a little living sway. `face.py` holds the expressions and hand shapes in plain words, `visemes.py` finds
+each Hindi sound in the recording for the mouth, `shot2.py` is the shot. `cal.py` draws every expression and hand shape on one sheet.
+
+    ./go.sh pv 14 360 5 "8;40;84" 3x1      # quick look at some frames
+    ./go.sh shot/frames 28 1080 8 ""       # the whole shot
