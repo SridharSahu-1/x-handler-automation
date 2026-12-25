@@ -55,3 +55,9 @@ a reaction for every line too. `bash moods.sh` renders the sheet for both rigs.
 
 `tame()` in `face.py` keeps the mouth where the lips still follow their corners (beyond that they turn boxy); eyes and brows stay at full strength.
 Aarav's lips use the rig's own roll-in as the mouth opens. Check with `python3 mouths.py <frames> out.jpg` before sending a film.
+
+## Nothing passes through anything
+
+`touch.py` measures overlaps: person against person, each hand against its own body and clothes, and anything through a phone. Run
+`bash hits.sh h "0;3;6;…"` before every final render; it prints only the frames that fail. Stand two people about 57 cm apart, one a little in front.
+`give()` in `reel.py` rests a phone on the hand by measuring how far the fingers would poke through.
