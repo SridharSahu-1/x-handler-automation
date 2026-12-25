@@ -1,4 +1,4 @@
-# The new cast (trial, stills only)
+# The new cast (trial)
 
 Mummy is Blender Studio's Rain v4 and the son is Snow v5, redressed by script. Both are CC-BY 4.0, so **every reel must carry the credit**:
 
@@ -12,3 +12,14 @@ The character files are not in git. They sit in `~/.cache/x-handler-film` and in
     ./run.sh dress.py,duo.py,duo1.py duo               # both in the living room
 
 Scripts named together are joined and run as one. Pictures land in the second argument's folder.
+
+## Movement
+
+Real human movement comes from Anderson Rohr's free packs 03 and 07 (not in git: `~/.cache/x-handler-film/mocap`, `/mocap` in the volume).
+`moc.py` reads the FBX files into small `.npz` files (`/moc` in the volume), `sticks.py` draws one as stick figures to pick moments from,
+`act.py` puts it on the characters with speech, eyes, blinks and the held phone, and `shot1.py` is the first shot (words in `shot1.json`).
+`pack.py` bundles timing, lip cues and loudness into `/shot.json`.
+
+    modal run lab.py::film --script dress.py,duo.py,act.py,shot1.py --out frames --frames 204 --samples 28 --width 1080
+
+Captions, voices and music: `../text.ts` and `../finish.sh`, as before.
