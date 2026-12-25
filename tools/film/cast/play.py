@@ -40,6 +40,11 @@ class Player(Actor):
         ry=lambda a:np.array([[math.cos(a),0,math.sin(a)],[0,1,0],[-math.sin(a),0,math.cos(a)]])
         Qh=rz(ln[2]*.35)@soft(C.q("Hips",g),k); Qc=rz(ln[2])@ry(ln[1])@rx(ln[0]+br)@soft(C.q("Spine4",g),k); hp=s.hp+d
         s.put(c["hips"],Qh@s.r(c["hips"]),hp); cp=hp+(Qh*.5+Qc*.5)@(s.cp-s.hp); up_(); s.put(c["chest"],Qc@s.r(c["chest"]),cp); up_()
+        if o.get("place"):       # walking in: the body travels, bobs and sways, and the feet take turns
+            a=np.array(track(t,o["place"],0)); b_=np.array(track(t-.02,o["place"],0)); sp=min(1,np.linalg.norm(a-b_)/.02/.9); ph=2*math.pi*2.1*t; s.rig.location=(a[0],a[1],.012*sp*abs(math.sin(ph))+a[2]); up_()
+            for x,q in(("L",1),("R",-1)):
+                n=o["feet"]+x; b=s.pb[n]; b.matrix_basis=Matrix(); r_=np.array(b.bone.matrix_local)[:3,:3].T; b.location=r_@np.array([0,-.13*sp*math.sin(ph)*q,.05*sp*max(0,math.cos(ph)*q)]); s.key.add(n)
+            up_()
         # hands: gestures are planned relative to the chest, so they travel with the body
         for x,q in(("L",1),("R",-1)):
             ks=o["hand"+x]; get=lambda j,ov=.12,lag=0:track(t-lag,[(a,b,h[j]) for a,b,h in ks],ov)

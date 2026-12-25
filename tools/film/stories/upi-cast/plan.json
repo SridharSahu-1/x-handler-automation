@@ -1,0 +1,166 @@
+{
+ "cast": [
+  "mummy",
+  "son"
+ ],
+ "enter": true,
+ "lines": [
+  {
+   "who": "mummy",
+   "say": "बेटा! यूपीआई पे चार्ज लग गया!",
+   "cap": "Beta! UPI pe charge lag gaya!",
+   "shot": "enter",
+   "do": {
+    "mummy": "rush",
+    "son": "surprise"
+   },
+   "start": 0.3,
+   "end": 2.462,
+   "mid": []
+  },
+  {
+   "who": "son",
+   "say": "क्या? किसने बोला?",
+   "cap": "Kya? Kisne bola?",
+   "shot": "right",
+   "do": {
+    "mummy": "worry",
+    "son": "surprise"
+   },
+   "start": 2.742,
+   "end": 3.861,
+   "mid": []
+  },
+  {
+   "who": "mummy",
+   "say": "ये देख, ग्रुप पे आया है! हर पेमेंट पे पैसा कटेगा!",
+   "cap": "Yeh dekh, group pe aaya hai! Har payment pe paisa katega!",
+   "shot": "two",
+   "do": {
+    "mummy": "show",
+    "son": "look"
+   },
+   "mid": [
+    {
+     "at": 0.1706,
+     "shot": "phone"
+    },
+    {
+     "at": 0.5184,
+     "shot": "left"
+    }
+   ],
+   "start": 4.141,
+   "end": 7.534
+  },
+  {
+   "who": "son",
+   "say": "मम्मी, ये आधी खबर है। चार्ज अभी होल्ड पे है।",
+   "cap": "Mummy, yeh aadhi khabar hai. Charge abhi hold pe hai.",
+   "shot": "right",
+   "take": "son",
+   "do": {
+    "mummy": "listen",
+    "son": "read"
+   },
+   "mid": [
+    {
+     "at": 0.4966,
+     "shot": "phone"
+    }
+   ],
+   "start": 7.814,
+   "end": 11.008
+  },
+  {
+   "who": "son",
+   "say": "और लगा भी, तो दुकानदार देगा, आप नहीं।",
+   "cap": "Aur laga bhi, toh dukaandaar dega, aap nahi.",
+   "shot": "two",
+   "do": {
+    "mummy": "hope",
+    "son": "count"
+   },
+   "start": 11.288,
+   "end": 14.017,
+   "mid": []
+  },
+  {
+   "who": "mummy",
+   "say": "मतलब, मेरे लिए फ्री?",
+   "cap": "Matlab, mere liye free?",
+   "shot": "left",
+   "do": {
+    "mummy": "hope",
+    "son": "sure"
+   },
+   "start": 14.297,
+   "end": 15.861,
+   "mid": []
+  },
+  {
+   "who": "son",
+   "say": "बिल्कुल फ्री!",
+   "cap": "Bilkul free!",
+   "shot": "two",
+   "do": {
+    "mummy": "relief",
+    "son": "sure"
+   },
+   "start": 16.141,
+   "end": 17.092,
+   "mid": []
+  },
+  {
+   "who": "mummy",
+   "say": "तो चल, पाँच हज़ार भेज दे!",
+   "cap": "Toh chal, ₹5,000 bhej de!",
+   "gap": 0.45,
+   "shot": "left",
+   "do": {
+    "mummy": "gimme",
+    "son": "sure"
+   },
+   "mid": [
+    {
+     "at": 1.1101,
+     "shot": "punch"
+    }
+   ],
+   "start": 17.542,
+   "end": 19.45
+  }
+ ],
+ "fps": 24,
+ "frames": 512,
+ "card": {
+  "line": 4,
+  "title": "Proposed: 0.4%",
+  "note": "₹2,000+ ki merchant payments pe. Dukaandaar dega. Abhi on hold."
+ },
+ "chat": [
+  "Forwarded many times",
+  "UPI par charge lag gaya!!",
+  "Har payment par paisa katega",
+  "Yeh message 10 logon ko bhejo"
+ ],
+ "news": [
+  "UPI charge",
+  "ON HOLD",
+  "No new date announced"
+ ],
+ "holds": [
+  {
+   "at": -9,
+   "who": "mummy"
+  },
+  {
+   "at": 7.694,
+   "who": "son"
+  }
+ ],
+ "screen_at": [
+  0,
+  8.214
+ ]
+}

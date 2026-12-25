@@ -58,7 +58,7 @@ async function overlays() {
       const b = await layout(chunk.join(" "), { width: 900, lines: 2, max: 92, min: 60 });
       const from = c === 0 ? l.start - 0.05 : cues[first], to = c + 1 < chunks.length ? cues[n] : Math.min(l.end + 0.2, (plan.lines[i + 1]?.start ?? total) - 0.05);
       // Over a phone close-up they go below the phone.
-      const low = l.mid?.some((m, j) => m.shot === "phone" && from >= l.start + m.at * (l.end - l.start) - 0.3 && !l.mid?.slice(j + 1).some((x) => x.shot)) ?? false;
+      const low = l.mid?.findLast((m) => m.shot && from >= l.start + m.at * (l.end - l.start) - 0.3)?.shot === "phone";
       pieces.push({ from, to, moves: 0.16, svg: (t) => {
         const k = Math.min(1, Math.max(0, (t - from) / 0.14)), s = 0.86 + 0.14 * (1 - (1 - k) ** 3);
         const on = chunk.findLastIndex((_, j) => t >= cues[first + j] - 0.04);

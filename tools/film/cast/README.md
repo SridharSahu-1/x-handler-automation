@@ -40,3 +40,9 @@ Kabir, Dev on the Snow rig. Same rigs, so `play.py` and `face.py` drive them all
 `mama.py` = the characters; `show.py` = portraits and acting tests. Keep them stylish, never sexualised.
 
     bash all.sh "riya naina simran mummy_fair aarav kabir dev" save     # build and save /<name>.blend in the volume
+
+## The UPI reel (21 s)
+
+`reel.py` is the whole performance: Mummy walks in, twelve shots, two phones, and close-ups where the camera follows the phone. `roll.sh` renders it:
+first a small motion pass (`bash roll.sh pv 6 270 8 "0;2;4;…"`), then the real one (`bash roll.sh final 28 1080 8 ""`, about 9 minutes on 8 machines).
+Then `text.ts` and `finish.sh` with the plan in `stories/upi-cast/`.

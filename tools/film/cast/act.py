@@ -41,7 +41,7 @@ def keys(t,ks):
         if t<b: u=(t-a)/(b-a); u=u*u*(3-2*u); return np.array(x,float)*(1-u)+np.array(y,float)*u
     return np.array(ks[-1][1],float)
 def blinks(n,at,seed):
-    r=np.random.RandomState(seed); w=np.zeros(n); t=at[0] if at else 20; L=list(at)
+    r=np.random.RandomState(seed); w=np.zeros(n); t=max(at) if at else 20; L=list(at)
     while t<n: t+=r.randint(50,95); L.append(t)
     for b in L:
         for d,v in((-2,.35),(-1,.9),(0,1),(1,.75),(2,.35),(3,.1)):

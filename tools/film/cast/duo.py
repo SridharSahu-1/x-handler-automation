@@ -2,12 +2,12 @@ import types
 src=open("/cast/kit.py").read()
 env={"DATA":{"fps":24},"__name__":"kit"}
 a=src.index("class Head"); b0=src.index("def bx("); b1=src.index("\nroom()\nlight(")
-def start():
+def start(son="son",mum="mummy"):
     global s,mr,sr
-    s=openc_file("/cast/son.blend")
+    s=openc_file(f"/cast/{son}.blend")
     for o in list(bpy.data.objects):
         if o.type in("LIGHT","CAMERA"): bpy.data.objects.remove(o)
-    with bpy.data.libraries.load("/cast/mummy.blend",link=False) as (A,B): B.collections=["CH-rain"]
+    with bpy.data.libraries.load(f"/cast/{mum}.blend",link=False) as (A,B): B.collections=["CH-rain"]
     s.collection.children.link(B.collections[0])
     sr=bpy.data.objects["RIG-Snow"]; mr=bpy.data.objects["RIG-rain"]
     def off(lc):
@@ -21,13 +21,13 @@ def start():
         if o is not e: o.parent=e
     e.scale=(K,K,K)
     L=env["light"]
-    L("AREA",(-3.2,-4.4,4.0),(0,-.9,1.1),300,1.7,(1,.92,.82)); L("AREA",(3.8,-4.6,2.3),(0,-.9,1.2),40,3.2,(.82,.89,1)); L("AREA",(2.3,.35,3.2),(0,-.9,1.3),75,.9,(1,.76,.52)); L("AREA",(-2.2,.35,3.2),(-.3,-.9,1.3),60,.9,(1,.88,.76))
-    w=bpy.data.worlds.new("w"); s.world=w; w.use_nodes=True; n=w.node_tree.nodes["Background"]; n.inputs[0].default_value=(.9,.86,.88,1); n.inputs[1].default_value=.24
+    L("AREA",(-3.2,-4.4,4.0),(0,-.9,1.1),330,1.9,(1,.972,.945)); L("AREA",(3.8,-4.6,2.3),(0,-.9,1.2),85,3.2,(.90,.94,1)); L("AREA",(2.3,.35,3.2),(0,-.9,1.3),75,.9,(1,.90,.80)); L("AREA",(-2.2,.35,3.2),(-.3,-.9,1.3),60,.9,(1,.94,.88))
+    w=bpy.data.worlds.new("w"); s.world=w; w.use_nodes=True; n=w.node_tree.nodes["Background"]; n.inputs[0].default_value=(.9,.86,.88,1); n.inputs[1].default_value=.34
     for hmat in bpy.data.materials:
         if "hair" in hmat.name:
             for q in hmat.node_tree.nodes:
                 if q.type=="BSDF_PRINCIPLED" and not q.inputs["Specular IOR Level"].is_linked: q.inputs["Specular IOR Level"].default_value=.28
-    s.view_settings.view_transform="AgX"; s.view_settings.look="AgX - Medium High Contrast"; s.view_settings.exposure=.30
+    s.view_settings.view_transform="AgX"; s.view_settings.look="AgX - Medium High Contrast"; s.view_settings.exposure=.42
 def openc_file(f):
     g=globals(); old=bpy.ops.wm.open_mainfile
     bpy.ops.wm.open_mainfile(filepath=f,load_ui=False,use_scripts=False); return setup()
