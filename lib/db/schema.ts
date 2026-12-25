@@ -1,3 +1,4 @@
+import type { Look } from "../formats";
 import {
   pgTable,
   primaryKey,
@@ -25,7 +26,9 @@ export type Variant = {
   /** True when no voice model was available, so the reel has music only. */
   voiceless?: boolean;
   /** The recorded voice: every line in one WAV, and how many samples each takes. Null once tried without luck. */
-  voice?: { url: string; rate: number; lengths: number[] } | null;
+  voice?: { url: string; rate: number; lengths: number[]; /** The lines as the voice read them. */ said?: string[] } | null;
+  /** Stories: the 3D film, still without words or music. Null once tried without luck. */
+  film?: { videoUrl: string; voiceUrl: string; lines: [number, number][]; views: [number, string, "mummy" | "son" | null][]; frames: number; cost: number; knock: number | null } | null;
   /** Stories: the AI clip for each scene, in order; null where our own animation steps in. */
   shots?: (string | null)[];
   /** True once the opening and ending have been through the script doctor. */
@@ -36,7 +39,7 @@ export type Variant = {
 /** Who speaks a line of a reel. Two voices per reel: that's what one free voice request can hold. */
 export type ReelVoice = "female" | "male";
 /** What a scene shows while its line is spoken. `items` are the few words that appear inside it. */
-export type ReelShow = { type: "icon" | "source" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral" };
+export type ReelShow = { type: "icon" | "source" | "photo" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral"; /** photo (classic look only): who took it and where it came from, once one is found. */ photo?: { credit: string; page: string } };
 /** What a story's character does while a line is said. */
 export type ReelAct = "show-phone" | "accuse" | "shrug" | "plead" | "shock" | "knock";
 /** A short vertical video. skit: characters talking · explainer: a story in a few points · story: one part of a longer one, in AI shots. */
@@ -128,6 +131,8 @@ export const drafts = pgTable("drafts", {
   pillar: text("pillar"),
   format: text("format"),
   topic: text("topic"),
+  /** Reels: which look it is made in (LOOKS in lib/formats.ts). */
+  look: text("look").$type<Look>(),
   trendId: integer("trend_id"),
   variants: jsonb("variants").$type<Variant[]>().notNull().default([]),
   chosen: integer("chosen").default(0).notNull(),

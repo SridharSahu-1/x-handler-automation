@@ -40,7 +40,7 @@ const assetSchema = z.union([
     host: z.enum(HOSTS).describe("the character that presents the reel: the thing the story is ABOUT"),
     hookEmphasis: z.string().describe("the 1-3 words of the hook to stress, copied exactly"),
     narrator: z.enum(["female", "male"]).describe("voice that reads the hook"),
-    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'"), show: z.strictObject({ type: z.enum(["icon", "source", "cards", "flow", "chat", "terminal", "alerts", "versus", "chart-up", "chart-down"]), items: z.array(z.string()).describe("0-3 short on-screen texts, max 22 chars each; [] for icon"), tone: z.enum(["good", "bad", "neutral"]) }), title: z.string().nullable().describe("explainer: headline above the picture, 2-5 words, max 32 chars; null in a skit"), emphasis: z.string().nullable().describe("the 1-2 words of `title` to stress, copied exactly"), shot: z.string().nullable().describe("story: what we see happening, one action, in English; null in every other style"), act })).describe("skit: 3 to 5 scenes; story: 4 or 5; explainer: 4 to 6"),
+    scenes: z.array(z.strictObject({ label: z.string().nullable().describe("who is speaking (skit); null for explainer"), icon: z.string().describe("icon name for what this line is about"), text: z.string(), voice: z.enum(["female", "male"]), mood: z.string().describe("how it is said, 2-6 words, e.g. 'shocked, voice rising'"), show: z.strictObject({ type: z.enum(["icon", "source", "photo", "cards", "flow", "chat", "terminal", "alerts", "versus", "chart-up", "chart-down"]), items: z.array(z.string()).describe("0-3 short on-screen texts, max 22 chars each; [] for icon; photo (only when asked for): one plain English search phrase"), tone: z.enum(["good", "bad", "neutral"]) }), title: z.string().nullable().describe("explainer: headline above the picture, 2-5 words, max 32 chars; null in a skit"), emphasis: z.string().nullable().describe("the 1-2 words of `title` to stress, copied exactly"), shot: z.string().nullable().describe("story: what we see happening, one action, in English; null in every other style"), act })).describe("skit: 3 to 5 scenes; story: 4 or 5; explainer: 4 to 6"),
     end: z.string().describe("the twist or takeaway, max 65 chars"),
     endIcon: z.string().describe("icon name"),
     endVoice: z.enum(["female", "male"]),
@@ -67,7 +67,7 @@ type RawVariant = z.infer<typeof variantSchema>;
 function toShow(show: ReelShow | undefined): { show?: ReelShow } {
   if (!show || show.type === "icon") return {};
   const items = show.items.map((t) => decode(t).trim()).filter(Boolean).slice(0, show.type === "flow" ? 4 : 3);
-  const needs = { source: 0, cards: 2, flow: 2, chat: 2, terminal: 1, alerts: 1, versus: 2, "chart-up": 0, "chart-down": 0 }[show.type];
+  const needs = { source: 0, photo: 1, cards: 2, flow: 2, chat: 2, terminal: 1, alerts: 1, versus: 2, "chart-up": 0, "chart-down": 0 }[show.type];
   return items.length < needs ? {} : { show: { type: show.type, items, tone: show.tone } };
 }
 

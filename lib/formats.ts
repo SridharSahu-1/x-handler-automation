@@ -33,6 +33,15 @@ export type ExtraFormat = (typeof EXTRA_FORMATS)[number];
 export const isFormat = (f: unknown): f is Format => typeof f === "string" && (FORMATS as readonly string[]).includes(f);
 export const isCoreFormat = (f: unknown): f is CoreFormat => typeof f === "string" && (CORE_FORMATS as readonly string[]).includes(f);
 
+/** How a reel looks. All three stay available: you pick one per reel, and settings has the one the daily plan uses. */
+export const LOOKS = {
+  classic: { name: "✨ Classic", about: "motion graphics and photos, about 5 min" },
+  sets: { name: "🧸 3D sets", about: "round 3D characters on 3D sets, about 5 min" },
+  film: { name: "🎬 3D actors", about: "Mummy, Aarav, Riya and the others act it out, about 15 min" },
+} as const;
+export type Look = keyof typeof LOOKS;
+export const isLook = (x: unknown): x is Look => typeof x === "string" && Object.hasOwn(LOOKS, x);
+
 /** Formats that come out as a video. */
 export const isReel = (f: string | null | undefined) => f === REEL_FORMAT || f === SERIES_FORMAT;
 

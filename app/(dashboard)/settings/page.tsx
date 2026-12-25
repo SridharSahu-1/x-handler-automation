@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { Card, PageTitle, Skeleton, Button, inputCls } from "@/components/ui";
 import { getSettings } from "@/lib/settings";
-import { EXTRA_FORMATS } from "@/lib/formats";
+import { EXTRA_FORMATS, LOOKS } from "@/lib/formats";
 
 const MIX_HINTS: Record<(typeof EXTRA_FORMATS)[number], string> = {
   thread: "Researched deep-dives, 4-7 posts. Threads earn bookmarks and follows.",
@@ -66,6 +66,11 @@ async function Body() {
           <Field label="Random jitter (± minutes)" hint="So posts don't land at the exact same minute daily."><input name="jitterMinutes" type="number" defaultValue={s.jitterMinutes} className={inputCls} /></Field>
           <Field label="Posts per day" hint="Used with automatic times. Posts are kept at least 3 hours apart, because the ranker shows a second post from the same author less."><input name="postsPerDay" type="number" min={1} max={3} defaultValue={s.postsPerDay} className={inputCls} /></Field>
           <Field label="Reels per day" hint="How many of those posts are short vertical videos. They take the evening slot first."><input name="reelsPerDay" type="number" min={0} max={3} defaultValue={s.reelsPerDay} className={inputCls} /></Field>
+          <Field label="Reel style" hint="For the daily reels, and whenever you don't pick one. /reel in Telegram asks each time.">
+            <select name="reelLook" defaultValue={s.reelLook} className={inputCls}>
+              {Object.entries(LOOKS).map(([k, l]) => <option key={k} value={k}>{l.name}: {l.about}</option>)}
+            </select>
+          </Field>
           <Field label="Manual draft approval timeout (minutes)"><input name="approvalTimeoutMinutes" type="number" defaultValue={s.approvalTimeoutMinutes} className={inputCls} /></Field>
           <Field label="Source link" hint="Whether research posts carry a link to their source. Posts without links get more reach.">
             <select name="linkPlacement" defaultValue={s.linkPlacement} className={inputCls}>

@@ -2,7 +2,7 @@ import { PROVIDERS, type ProviderName } from "./llm/providers";
 import { eq } from "drizzle-orm";
 import { db, schema } from "./db";
 
-import { DEFAULT_MIX, type Mix } from "./formats";
+import { DEFAULT_MIX, type Look, type Mix } from "./formats";
 
 export { FORMATS, CORE_FORMATS, type Format } from "./formats";
 
@@ -18,6 +18,8 @@ export type Settings = {
   postsPerDay: number;
   /** How many of the day's posts are reels (short vertical videos). */
   reelsPerDay: number;
+  /** The look of a reel when you didn't pick one (the daily plan's reels). */
+  reelLook: Look;
   styleCard: string;
   bannedPhrases: string[];
   llmOrder: ProviderName[];
@@ -58,6 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoPostThreshold: 8,
   postsPerDay: 3,
   reelsPerDay: 1,
+  reelLook: "classic",
   styleCard: "",
   bannedPhrases: [],
   llmOrder: [...PROVIDERS],

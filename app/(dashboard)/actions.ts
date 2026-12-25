@@ -15,7 +15,7 @@ import { llmText } from "@/lib/llm";
 import { WRITER_SYSTEM, FORMAT_GUIDES } from "@/lib/content/prompts";
 import { writerContext } from "@/lib/content/voice";
 import { FORMATS, type Format } from "@/lib/settings";
-import { EXTRA_FORMATS, isFormat } from "@/lib/formats";
+import { EXTRA_FORMATS, isFormat, isLook, type Look } from "@/lib/formats";
 import { dailyPost } from "@/workflows/daily-post";
 import { replySuggestions } from "@/workflows/replies";
 
@@ -59,9 +59,9 @@ export async function saveEdit(draftId: number, text: string) {
   return msg;
 }
 
-export async function newDraft(topic?: string, format?: string) {
+export async function newDraft(topic?: string, format?: string, look?: string) {
   await guard();
-  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined, format: isFormat(format) ? format : undefined }]);
+  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined, format: isFormat(format) ? format : undefined, ...(isLook(look) ? { look } : {}) }]);
   revalidatePath("/drafts");
   return run.runId;
 }
@@ -98,6 +98,7 @@ export async function saveSettings(formData: FormData) {
     autoPostThreshold: num("autoPostThreshold", s.autoPostThreshold),
     postsPerDay: Math.min(3, Math.max(1, num("postsPerDay", s.postsPerDay))),
     reelsPerDay: Math.min(3, Math.max(0, num("reelsPerDay", s.reelsPerDay))),
+    reelLook: isLook(formData.get("reelLook")) ? (formData.get("reelLook") as Look) : s.reelLook,
     crossPostInstagram: formData.get("crossPostInstagram") === "on",
     dailyXReadBudget: num("dailyXReadBudget", s.dailyXReadBudget),
     replySuggestionsPerDay: num("replySuggestionsPerDay", s.replySuggestionsPerDay),

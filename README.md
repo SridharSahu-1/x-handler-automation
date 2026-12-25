@@ -82,10 +82,34 @@ Icons: [Phosphor](https://phosphoricons.com), MIT. `ffmpeg-static` (GPL) encodes
 
 So the content aims for saves, shares and replies, and the gates reject anything that reads as rage-bait.
 
+### Pick a style
+
+`/reel` asks which style to use before it starts; the dashboard's New draft has the same choice. Settings > Reel style is used for the
+daily plan's reels and when nothing is picked. "Regenerate" keeps the style.
+
+| Style | What it looks like | Made on | Takes |
+|---|---|---|---|
+| ✨ Classic (default) | flat motion graphics, with real photos in explainers (`lib/video/classic/`) | Vercel | about 5 min |
+| 🧸 3D sets | round 3D characters on 3D sets (`lib/video/render.ts`) | Vercel | about 5 min |
+| 🎬 3D actors | two of the seven 3D characters act a skit (`tools/film/cast/`) | Modal | about 15 min |
+
+`/story` always uses the 3D actors. If they can't be filmed (no token, budget used up, a failure), the reel is made as 3D sets and the
+Telegram card says so.
+
 ### Story reels (trial)
 
 `/story [topic]` makes part 1 of a story in 3 parts; `/story` on its own makes the next part of the latest one you kept.
-Each scene starts from a still of our own characters (`lib/video/still.ts`), which Agnes Video 2.5 Flash brings to life
+It is acted by our own 3D cast (Mummy, Riya, Naina, Simran, Aarav, Kabir, Dev), one woman and one man per story. A model
+directs every line (gesture, face, the listener's reaction, what's on the phone; `lib/video/direction.ts`), then Modal's
+cloud machines film it (`lib/video/studio.ts` → `tools/film/cast/service.py`) while the workflow checks back every 30
+seconds. Before drawing, the film is checked for hands and phones going through things, and gestures that touch are
+replaced. `lib/video/film.ts` adds captions, music and the characters' CC-BY credit, which has to stay.
+
+- Needs `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`, and the studio deployed once: `modal deploy tools/film/cast/service.py`.
+- A film uses roughly $1 of Modal's free monthly credit. `FILM_BUDGET` (dollars a month, default 15) stops new ones before it runs out.
+- No Gemini voice left today? The studio's own free voice reads the lines, so the lips always have something to follow.
+
+Without the studio, or if a film fails, the story is told the older way: each scene starts from a still of our own characters (`lib/video/still.ts`), which Agnes Video 2.5 Flash brings to life
 (`lib/video/agnes.ts`, needs `AGNES_API_KEY`). Only those stills and the scene descriptions are sent. Its free queue is
 often full: the workflow asks once a minute, up to 12 times per story, and any shot that doesn't arrive is told by our own
 animation instead. Our voices, captions and music go on top; the clip's own sound isn't used. The daily plan never picks

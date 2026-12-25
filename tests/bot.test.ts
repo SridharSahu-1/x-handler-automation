@@ -63,6 +63,7 @@ describe("telegram bot", () => {
 
   describe("starting a reel", () => {
     const started = async () => vi.mocked((await import("workflow/api")).start).mock.calls;
+    const tap = (data: string) => bot.handleUpdate({ update_id: uid++, callback_query: { id: "1", chat_instance: "1", data, from: { id: OWNER, is_bot: false, first_name: "me" }, message: msg("x").message } } as never);
     const plain = (text: string) => { const u = msg(text); delete (u.message as { entities?: unknown }).entities; return u; };
 
     it.each([
@@ -72,9 +73,12 @@ describe("telegram bot", () => {
       const calls = await started();
       const before = calls.length;
       await bot.handleUpdate(plain(text));
+      expect(calls.length).toBe(before); // which style comes first
+      expect(lastText()).toContain('Which style for "UPI new charges"');
+      await tap("look:classic");
       expect(calls.length).toBe(before + 1);
-      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel" }]);
-      expect(lastText()).toContain("about UPI new charges");
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel", look: "classic" }]);
+      expect(sent.slice(-2).some((x) => String(x.payload.text ?? "").includes("about UPI new charges"))).toBe(true);
     });
 
     it("asks when there's no topic, and uses the next message", async () => {
@@ -84,7 +88,9 @@ describe("telegram bot", () => {
       expect(calls.length).toBe(before);
       expect(lastText()).toContain("Send me the topic");
       await bot.handleUpdate(msg("UPI new charges"));
-      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel" }]);
+      await tap("look:film");
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel", look: "film" }]);
+      await tap("look:film"); // tapped twice
       await bot.handleUpdate(msg("thanks"));
       expect(calls.length).toBe(before + 1);
     });
@@ -93,9 +99,19 @@ describe("telegram bot", () => {
       const calls = await started();
       const before = calls.length;
       await bot.handleUpdate(msg("/reel"));
-      await bot.handleUpdate({ update_id: uid++, callback_query: { id: "1", chat_instance: "1", data: "go:reel", from: { id: OWNER, is_bot: false, first_name: "me" }, message: msg("x").message } } as never);
+      await tap("go:reel");
+      await tap("look:sets");
       expect(calls.length).toBe(before + 1);
-      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: undefined, format: "reel" }]);
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: undefined, format: "reel", look: "sets" }]);
+    });
+
+    it("forgets the style question when you do something else", async () => {
+      const calls = await started();
+      const before = calls.length;
+      await bot.handleUpdate(msg("/reel UPI new charges"));
+      await bot.handleUpdate(msg("never mind"));
+      await tap("look:sets");
+      expect(calls.length).toBe(before);
     });
 
     it("leaves ordinary sentences and edits alone", async () => {

@@ -61,3 +61,14 @@ Aarav's lips use the rig's own roll-in as the mouth opens. Check with `python3 m
 `touch.py` measures overlaps: person against person, each hand against its own body and clothes, and anything through a phone. Run
 `bash hits.sh h "0;3;6;…"` before every final render; it prints only the frames that fail. Stand two people about 57 cm apart, one a little in front.
 `give()` in `reel.py` rests a phone on the hand by measuring how far the fingers would poke through.
+
+## Any script, on its own
+
+`direct.py` does what `reel.py` did by hand: named acts and feelings per line become gestures on the stressed word, looks, reactions, blinks and
+cameras, for any woman with any man. `service.py` is the cloud function the app calls: voices in, collision check, gestures that touch swapped
+for plain ones, then the film. Try a script without the app (see `look` in `service.py` for the job file):
+
+    modal run service.py --job job.json --out look --only every10     # small, quick pictures
+    modal deploy service.py                                           # what the app uses
+
+People gesture with the hand away from the other person; the space between them holds one hand at a time, and a phone comes first.

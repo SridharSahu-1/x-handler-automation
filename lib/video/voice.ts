@@ -10,7 +10,7 @@ import { wav } from "./audio";
 import { spokenLines, type SpokenLine } from "./script";
 
 /** One clip per spoken line, in script order. */
-export type Voice = { rate: number; lines: Float32Array[] };
+export type Voice = { rate: number; lines: Float32Array[]; /** The words as they were read, Hindi in Hindi script. */ said?: string[] };
 
 /**
  * Free tiers allow only a few requests a day per model, so a whole reel is one request, and the
@@ -119,7 +119,7 @@ export async function speak(spec: ReelSpec): Promise<Voice | null> {
       const heard = await rate(take, said);
       const score = heard?.score ?? GOOD_TAKE;
       await log("voice", `${id}: ${(take.pcm.length / take.rate).toFixed(1)}s for ${lines.length} lines, ${heard ? `${heard.score}/10 (${heard.notes.slice(0, 160)})` : "not rated"}${said.some((l) => DEVANAGARI.test(l)) ? "" : ", no Hindi script"}`);
-      if (!best || score > best.score) best = { voice: { rate: take.rate, lines: cut }, score };
+      if (!best || score > best.score) best = { voice: { rate: take.rate, lines: cut, said }, score };
       if (score >= GOOD_TAKE) break;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

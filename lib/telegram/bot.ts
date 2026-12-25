@@ -27,6 +27,7 @@ import { replySuggestions } from "@/workflows/replies";
 import { regulars, setRegular, followSuggestions } from "../growth/accounts";
 import { saveBuildNote } from "../content/pipeline";
 import { GOALS } from "../growth/coach";
+import { isLook, LOOKS, type Look } from "../formats";
 
 const REGEN_REASONS: Record<string, string> = {
   formal: "Too formal / stiff. Write more casually, like texting a dev friend.",
@@ -92,7 +93,7 @@ async function transcribeVoice(ctx: Context): Promise<string | null> {
 type AskedFormat = "reel" | "series" | "meme" | "thread";
 const LABELS = {
   reel: "a reel (script, checks, then the video)",
-  series: "a story reel (script, checks, AI shots, then the video)",
+  series: "a story reel (script, checks, acted by the 3D characters, then the video)",
   meme: "a meme",
   thread: "a thread",
   trending: "a take on what's trending",
@@ -101,9 +102,21 @@ const LABELS = {
 /** How long a "what topic?" question waits for its answer. */
 const TOPIC_WAIT_MS = 15 * 60_000;
 
-async function startDraft(ctx: Context, format: keyof typeof LABELS, topic?: string) {
-  const run = await start(dailyPost, [{ manual: true, forceTopic: topic, format }]);
-  return ctx.reply(`On it: ${LABELS[format]}${topic ? ` about ${topic}` : ""}. Takes ${format === "series" ? "10-25" : format === "reel" ? "3-8" : "1-3"} min. Run ${run.runId.slice(-8)}`);
+/** A reel comes in three looks, so it asks which one first. The topic waits in the bot's state: it can be longer than a button may carry. */
+async function askLook(ctx: Context, topic?: string): Promise<unknown> {
+  const chatId = String(ctx.chat!.id);
+  // In the middle of something else (the interview, an edit): don't lose it to a question.
+  if (!["idle", "topic", "look", "awaitlink"].includes((await getBotState(chatId)).mode)) return startDraft(ctx, "reel", topic, (await getSettings()).reelLook);
+  await setBotState(chatId, "look", { topic: topic ?? null, at: Date.now() });
+  const kb = new InlineKeyboard();
+  for (const [k, l] of Object.entries(LOOKS)) kb.text(l.name, `look:${k}`).row();
+  return ctx.reply(`Which style${topic ? ` for "${topic.slice(0, 120)}"` : ""}?\n\n${Object.values(LOOKS).map((l) => `${l.name}: ${l.about}`).join("\n")}`, { reply_markup: kb });
+}
+
+async function startDraft(ctx: Context, format: keyof typeof LABELS, topic?: string, look?: Look): Promise<unknown> {
+  if (format === "reel" && !look) return askLook(ctx, topic);
+  const run = await start(dailyPost, [{ manual: true, forceTopic: topic, format, ...(look ? { look } : {}) }]);
+  return ctx.reply(`On it: ${LABELS[format]}${look ? `, ${LOOKS[look].name}` : ""}${topic ? ` about ${topic}` : ""}. Takes ${format === "series" || look === "film" ? "15-30" : format === "reel" ? "3-8" : "1-3"} min. Run ${run.runId.slice(-8)}`);
 }
 
 async function askQuestion(ctx: Context, i: number) {
@@ -138,6 +151,11 @@ async function handleUserText(ctx: Context, text: string) {
   if (st.mode === "topic") {
     await setBotState(chatId, "idle");
     if (!link && Date.now() - Number(st.data.at) < TOPIC_WAIT_MS) return startDraft(ctx, st.data.format as AskedFormat, text.trim());
+    st.mode = "idle";
+  }
+  // Typing something else instead of tapping a style just moves on.
+  if (st.mode === "look") {
+    await setBotState(chatId, "idle");
     st.mode = "idle";
   }
   if (st.mode === "comments") {
@@ -312,7 +330,7 @@ export function getBot() {
     // Sent on its own (the command menu does that): ask, unless you're in the middle of something else.
     if (!topic && format in LABELS && format !== "trending" && format !== "random") {
       const chatId = String(ctx.chat!.id);
-      if (["idle", "topic"].includes((await getBotState(chatId)).mode)) {
+      if (["idle", "topic", "look"].includes((await getBotState(chatId)).mode)) {
         await setBotState(chatId, "topic", { format, at: Date.now() });
         return ctx.reply(`What should ${LABELS[format].split(" (")[0]} be about? Send me the topic.`, { reply_markup: new InlineKeyboard().text("🎲 You pick", `go:${format}`) });
       }
@@ -575,6 +593,16 @@ export function getBot() {
           await setBotState(String(ctx.chat!.id), "idle");
           if (["reel", "series", "meme", "thread"].includes(a)) await startDraft(ctx, a as AskedFormat);
           break;
+        case "look": {
+          const chat = String(ctx.chat!.id), st = await getBotState(chat);
+          if (!isLook(a) || st.mode !== "look" || Date.now() - Number(st.data.at) > TOPIC_WAIT_MS) {
+            answer = "That question has expired. Send /reel again.";
+            break;
+          }
+          await setBotState(chat, "idle"); // before starting: a double tap makes one reel
+          await startDraft(ctx, "reel", typeof st.data.topic === "string" ? st.data.topic : undefined, a);
+          break;
+        }
         case "ap":
           answer = await decide(id, { action: "approve" });
           break;

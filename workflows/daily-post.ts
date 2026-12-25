@@ -1,6 +1,6 @@
 import { createHook, getWorkflowMetadata, sleep } from "workflow";
 import type { Decision } from "@/lib/actions/drafts";
-import type { Format } from "@/lib/formats";
+import type { Format, Look } from "@/lib/formats";
 import type { Role } from "@/lib/growth/times";
 import {
   isPausedStep,
@@ -11,6 +11,8 @@ import {
   reviewVariantStep,
   polishDraftStep,
   voiceDraftStep,
+  shootFilmStep,
+  collectFilmStep,
   countShotsStep,
   startShotStep,
   checkShotStep,
@@ -33,6 +35,19 @@ import {
 
 type Timeout = { action: "timeout" };
 type Kind = "daily" | "manual" | "intro";
+
+/** Has the 3D characters act a story out: about 10 minutes on the studio's machines, so it's asked about, not waited for. */
+async function shoot(draftId: number) {
+  try {
+    const order = await shootFilmStep(draftId);
+    for (let n = 0; order && n < 80; n++) {
+      await sleep("30s");
+      if (await collectFilmStep(draftId, order)) return;
+    }
+  } catch {
+    // Without the film the story is told by AI shots or our own animation.
+  }
+}
 
 /** Has a story's shots filmed. The free queue is often full: it's asked once a minute, and what never got in is animated by us instead. */
 async function film(draftId: number) {
@@ -77,6 +92,7 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
     for (let i = 0; i < count; i++) await reviewVariantStep(draftId, i);
     await polishDraftStep(draftId);
     await voiceDraftStep(draftId);
+    await shoot(draftId);
     await film(draftId);
     return await finishDraftStep(draftId);
   } catch (e) {
@@ -91,7 +107,7 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
  * The day plan starts one of these per slot; `role` says what the slot is for.
  */
 export async function dailyPost(
-  opts: { manual?: boolean; forceTopic?: string; format?: Format; kind?: "daily" | "manual" | "intro"; slot?: string; role?: Role; slotId?: number } = {},
+  opts: { manual?: boolean; forceTopic?: string; format?: Format; /** Reels: how it should look. */ look?: Look; kind?: "daily" | "manual" | "intro"; slot?: string; role?: Role; slotId?: number } = {},
 ) {
   "use workflow";
   const manual = !!opts.manual;
@@ -105,7 +121,7 @@ export async function dailyPost(
   const events = hook[Symbol.asyncIterator]();
 
   let plan = await planStep(opts.forceTopic, opts.format, opts.role);
-  let draftId = await buildDraft(plan, kind);
+  let draftId = await buildDraft({ ...plan, look: opts.look }, kind);
   await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot, opts.slotId);
 
   const deadline: Promise<Timeout> = sleep(new Date(timing.deadline)).then(() => ({ action: "timeout" }) as const);
@@ -133,7 +149,7 @@ export async function dailyPost(
       }
       await markStep(draftId, "skipped");
       if (ev.reason === "topic") plan = await planStep(undefined, opts.format, opts.role);
-      draftId = await buildDraft(plan, kind);
+      draftId = await buildDraft({ ...plan, look: opts.look }, kind);
       await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot, opts.slotId);
       continue;
     }

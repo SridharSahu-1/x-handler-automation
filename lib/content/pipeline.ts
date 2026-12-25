@@ -1,11 +1,11 @@
 import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, type Format } from "../settings";
-import { isLight, isReel, PARTS, isCoreFormat, pickExtraFormat, usesHinglish, type ExtraFormat } from "../formats";
+import { isLight, isReel, PARTS, isCoreFormat, pickExtraFormat, usesHinglish, type ExtraFormat, type Look } from "../formats";
 import { recentUnusedTrends, ensureFreshTrends, topStory, cultureNow, isHotSource, DESI_PILLAR, MUST_COVER } from "../trends";
 import { sameStory } from "../trends/stories";
 import type { Role } from "../growth/times";
-import { rightNow } from "./prompts";
+import { LOOK_NOTES, rightNow } from "./prompts";
 import { chooseArm } from "./bandit";
 import { buildSourcePack } from "./research";
 import { writerContext } from "./voice";
@@ -30,6 +30,8 @@ export type TopicPlan = {
   url: string | null;
   /** Build a source pack from the web (default: when there's a trend or a link). */
   research?: boolean;
+  /** Reels: how it should look; left out, settings decide. */
+  look?: Look;
 };
 
 /** Everyday dev situations for memes and random thoughts when no news item fits. */
@@ -222,10 +224,10 @@ async function storyNote(d: { id: number; topic: string | null; format: string |
   return `\n\nTHIS IS PART ${before.length + 1} OF ${PARTS}.${before.length ? ` STORY SO FAR (same two characters with the same labels and voices, carry on from the last line, don't repeat it):\n${before.map((p, i) => `Part ${i + 1}:\n${reelText(p)}`).join("\n\n")}` : ""}`;
 }
 
-async function draftContext(d: { id: number; topic: string | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
+async function draftContext(d: { id: number; topic: string | null; look: Look | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
   const s = await getSettings();
   const format = (d.format ?? "take") as Format;
-  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)), hinglish: usesHinglish(d.id, format, s.hinglishShare) };
+  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" ? LOOK_NOTES[d.look ?? "sets"] : ""), hinglish: usesHinglish(d.id, format, s.hinglishShare) };
 }
 
 /** Stage 1: opens the draft and gathers its sources. Returns the draft id. */
@@ -239,7 +241,7 @@ export async function researchDraft(plan: TopicPlan, kind: "daily" | "manual" | 
   const personal = plan.format === "build" || (!isLight(plan.format) && !isReel(plan.format) && Math.random() < (await getSettings()).personalShare);
   const [draft] = await db()
     .insert(schema.drafts)
-    .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal })
+    .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal, look: plan.format === "series" ? "film" : plan.format === "reel" ? (plan.look ?? (await getSettings()).reelLook) : null })
     .returning();
   try {
     // Random thoughts need no research; trends always do, even when their link is an X search page.
@@ -385,7 +387,7 @@ export async function voiceDraft(draftId: number) {
     const said = await speak(best.asset);
     if (said) {
       const { bytes, lengths } = packVoice(said);
-      voice = { url: await storeFile(bytes, `reel-${draftId}.wav`, "audio/wav"), rate: said.rate, lengths };
+      voice = { url: await storeFile(bytes, `reel-${draftId}.wav`, "audio/wav"), rate: said.rate, lengths, said: said.said };
     }
   } catch (e) {
     await log("voice", `no voice for draft ${draftId}: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`, { level: "warn" });
@@ -406,24 +408,108 @@ async function recordedVoice(v: Variant) {
 async function toFilm(draftId: number) {
   const d = await loadDraft(draftId);
   const best = [...d.variants].sort((a, b) => rank(b) - rank(a))[0];
-  return best?.asset?.kind === "reel" && best.asset.style === "story" && !best.shots ? { d, best, spec: best.asset } : null;
+  return best?.asset?.kind === "reel" && !best.shots && !best.film ? { d, best, spec: best.asset } : null;
 }
 async function shotsOf(best: Variant, spec: ReelSpec) {
   const { shotList } = await import("../video/shots");
   return shotList(spec, best.voice?.lengths.map((n) => n / best.voice!.rate));
 }
 
+const keepFilm = async (d: { id: number; variants: Variant[] }, best: Variant, film: Variant["film"]) => {
+  await db().update(schema.drafts).set({ variants: d.variants.map((v) => (v === best ? { ...v, film } : v)), updatedAt: new Date() }).where(eq(schema.drafts.id, d.id));
+};
+
+/** What this month's films cost, in dollars of the studio's free credit. */
+async function filmSpend(): Promise<number> {
+  const now = new Date();
+  const rows = await db().select({ variants: schema.drafts.variants }).from(schema.drafts).where(and(eq(schema.drafts.look, "film"), gte(schema.drafts.createdAt, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)))));
+  return rows.reduce((n, r) => n + r.variants.reduce((m, v) => m + (v.film?.cost ?? 0), 0), 0);
+}
+
+/** Stage 5a, for the 3D actors: has the 3D characters act it out. Returns the order to pick up, or null when this story is told another way. */
+export async function shootFilm(draftId: number): Promise<FilmOrder | null> {
+  const { canShoot, startFilm, FILM_COST } = await import("../video/studio");
+  const order = canShoot() && !isMock() ? await toFilm(draftId) : null;
+  if (!order || order.d.look !== "film" || order.best.film === null) return null;
+  try {
+    const budget = Number(process.env.FILM_BUDGET || 15), spent = await filmSpend();
+    if (spent + FILM_COST > budget) {
+      await log("film", `draft ${draftId} not filmed in 3D: $${spent.toFixed(2)} of this month's $${budget} is used`, { level: "warn" });
+      return null;
+    }
+    const { direct } = await import("../video/direction");
+    const direction = await direct(order.spec);
+    if (!direction) {
+      await log("film", `draft ${draftId} not filmed in 3D: it needs one woman and one man`, { level: "warn" });
+      return null;
+    }
+    const { phoneScreen } = await import("../video/film");
+    const { forTheEar } = await import("../video/voice");
+    const { wav } = await import("../video/audio");
+    const { spokenLines } = await import("../video/script");
+    const voice = await recordedVoice(order.best);
+    const said = order.best.voice?.said ?? (await forTheEar(spokenLines(order.spec).map((l) => l.text)));
+    const pictures: Record<string, Uint8Array> = {};
+    for (const [who, screen] of Object.entries(direction.screens)) pictures[who] = await phoneScreen(screen);
+    const id = await startFilm({ direction, seed: draftId, said, pictures, ...(voice ? { wavs: voice.lines.map((l) => wav(l, voice.rate)) } : {}) });
+    const knock = direction.beats.findIndex((b) => b.act === "knock");
+    await log("film", `draft ${draftId}: filming with ${direction.cast.mummy} and ${direction.cast.son} (${direction.beats.map((b) => `${b.act}/${b.feel}`).join(", ")})`);
+    return { id, knock: knock < 0 ? null : { line: knock, hit: direction.beats[knock].hit } };
+  } catch (e) {
+    await log("film", `draft ${draftId} not filmed in 3D: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`, { level: "warn" });
+    return null;
+  }
+}
+export type FilmOrder = { id: string; /** Where in the script someone knocks. */ knock: { line: number; hit: number } | null };
+
+/** Picks the film up. True once there is nothing more to wait for, whether or not it worked out. */
+export async function collectFilm(draftId: number, order: FilmOrder): Promise<boolean> {
+  const { checkFilm } = await import("../video/studio");
+  const r = await checkFilm(order.id);
+  if (r.state === "pending") return false;
+  const target = await toFilm(draftId);
+  if (!target) return true;
+  if (r.state === "failed") {
+    await log("film", `film for draft ${draftId} failed: ${r.why}`, { level: "error" });
+    await keepFilm(target.d, target.best, null);
+    return true;
+  }
+  const { video, voice, lines, views, frames, cost, notes } = r.film;
+  const [videoUrl, voiceUrl] = await Promise.all([storeFile(video, `film-${draftId}.mp4`, "video/mp4"), storeFile(voice, `film-${draftId}.wav`, "audio/wav")]);
+  const line = order.knock && lines[order.knock.line];
+  await keepFilm(target.d, target.best, { videoUrl, voiceUrl, lines, views, frames, cost, knock: line ? line[0] + order.knock!.hit * (line[1] - line[0]) : null });
+  await log("film", `film for draft ${draftId}: ${(frames / 24).toFixed(1)}s, about $${cost.toFixed(2)} of credit (${notes.filter((n) => /touch|calmed/.test(n)).join("; ")})`);
+  return true;
+}
+
+/** The look the app had first: flat motion graphics, with real photos in explainers. */
+async function classicReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice: Awaited<ReturnType<typeof recordedVoice>> }) {
+  const [{ findPhotos }, { renderReel }] = await Promise.all([import("../video/classic/photos"), import("../video/classic/render")]);
+  return renderReel(spec, { ...opts, photos: await findPhotos(spec) });
+}
+
+async function filmedReel(film: NonNullable<Variant["film"]>, spec: ReelSpec, seed: number) {
+  const get = async (url: string) => {
+    const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`film file: HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  };
+  const { finishFilm } = await import("../video/film");
+  const [video, voice] = await Promise.all([get(film.videoUrl), get(film.voiceUrl)]);
+  return finishFilm(spec, { ...film, video, voice }, { seed, knock: film.knock });
+}
+
 /** Stage 5b, stories only: how many AI shots to ask for. None without a key: our own animation tells it then. */
 export async function countShots(draftId: number): Promise<number> {
   const { canFilm } = await import("../video/agnes");
   const film = canFilm() && !isMock() ? await toFilm(draftId) : null;
-  return film ? (await shotsOf(film.best, film.spec)).length : 0;
+  return film?.spec.style === "story" ? (await shotsOf(film.best, film.spec)).length : 0;
 }
 
 /** Asks for one shot. `busy` means ask again later (with its first frame, so that isn't drawn again), null that this one won't happen. */
 export async function startShot(draftId: number, i: number, drawn = ""): Promise<{ id: string } | { busy: string } | null> {
   const film = await toFilm(draftId);
-  if (!film) return null;
+  if (film?.spec.style !== "story") return null;
   try {
     const { firstFrame } = await import("../video/shots");
     const { startClip } = await import("../video/agnes");
@@ -445,7 +531,7 @@ export async function startShot(draftId: number, i: number, drawn = ""): Promise
 
 export async function keepShots(draftId: number, shots: (string | null)[]) {
   const film = await toFilm(draftId);
-  if (!film) return;
+  if (film?.spec.style !== "story") return;
   const variants = film.d.variants.map((v) => (v === film.best ? { ...v, shots } : v));
   await db().update(schema.drafts).set({ variants, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
   await log("video", `story draft ${draftId}: ${shots.filter(Boolean).length} of ${shots.length} shots filmed`);
@@ -496,12 +582,12 @@ export async function finishDraft(draftId: number) {
           else delete sc.show;
         }
         if (v.asset.style === "story") v.asset.part = { n: (await earlierParts(d)).length + 1, of: PARTS };
-        const voice = await recordedVoice(v);
-        v.voiceless = !voice;
-        const r = await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, clips: await fetchClips(v) });
+        const voice = v.film ? null : await recordedVoice(v);
+        v.voiceless = !v.film && !voice;
+        const r = v.film ? await filmedReel(v.film, v.asset, draftId) : d.look === "classic" ? await classicReel(v.asset, { seed: draftId, handle: s.xHandle, voice }) : await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, clips: await fetchClips(v) });
         v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
         v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
-        await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${voice ? "with voice" : "music only"}`);
+        await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${v.voiceless ? "music only" : "with voice"}`);
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         await log("video", `reel render failed: ${why}`, { level: "error" });
