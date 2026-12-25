@@ -1,7 +1,7 @@
 s=openc("rain"); studio(s); rig=bpy.data.objects["RIG-rain"]; O=bpy.data.objects; col=bpy.data.collections["rain-geometry"]
 for sk in [O["GEO-rain-head"].data.shape_keys]:
     for fc in sk.animation_data.drivers: print("DRV",fc.data_path,fc.driver.expression,[(v.type,[(t.bone_target,t.transform_type,t.data_path[:50]) for t in v.targets]) for v in fc.driver.variables][:3])
-for n in("GEO-rain-jeans","GEO-rain-top","GEO-rain-scarf","GEO-rain-shoes","GEO-rain-hair_ponytail","GEO-rain-hair_strand","GEO-rain-hairband","GEO-rain-body"):
+for n in("GEO-rain-jeans","GEO-rain-top","GEO-rain-scarf","GEO-rain-shoes","GEO-rain-hair_ponytail","GEO-rain-hairband","GEO-rain-body"):
     o=O[n]
     if o.animation_data: [o.driver_remove(f.data_path) for f in list(o.animation_data.drivers) if "hide" in f.data_path]
     o.hide_render=True
@@ -23,30 +23,30 @@ arm=ss(.13,.18,ax)*(1-ss(.36,.52,ax)); d[:,1]+=(y-.008)*arm*.2; d[:,2]+=(z-1.244
 shift(body,d); P=coords(body)
 # --- face: rounder, softer
 h=O["GEO-rain-head"]; H=coords(h); x,y,z=H.T
-front=ss(.02,-.06,y); chk=np.exp(-((z-1.40)/.045)**2)*front*np.exp(-((np.abs(x)-.075)/.045)**2)
-d=np.zeros_like(H); d[:,0]=np.sign(x)*chk*.010; d[:,1]=-chk*.003
-for q in (1,-1):   # a soft laugh line, nose to mouth corner
-    a0,b0=V(q*.026,1.424),V(q*.050,1.378); w=np.stack([x,z],1); tt=np.clip(((w-a0)@(b0-a0))/((b0-a0)@(b0-a0)),0,1); ds=np.linalg.norm(w-a0-tt[:,None]*(b0-a0),axis=1)
-    d[:,1]+=np.exp(-(ds/.0042)**2)*front*.0024*np.sin(np.pi*np.clip(tt*.8+.15,0,1)); d[:,1]-=np.exp(-((ds-.009)/.007)**2)*front*(np.abs(x)>np.abs(a0[0]+tt*(b0[0]-a0[0])))*.0014
-ch=np.exp(-((z-1.335)/.03)**2)*np.exp(-(x/.09)**2)*ss(.03,-.03,y); d[:,2]-=ch*.004; d[:,0]+=x*ch*.10
-shift(h,d)
-b=O["GEO-rain-eyebrows"]; B=coords(b); m0=B.mean(0); d=np.zeros_like(B); 
-order=np.argsort(B[:,0]); d[:,2]=-(B[:,2]-np.interp(B[:,0],B[order][::12,0],np.convolve(np.pad(B[order,2],12,mode="edge"),np.ones(25)/25,"valid")[::12]))*.5; d[:,2]+=.0085*(1-ss(.02,.075,np.abs(B[:,0])))-.002*ss(.05,.09,np.abs(B[:,0])); shift(b,d)
+lipw=ss(.72,.92,keyd(h,["LipsPuff_Upper","LipsPuff_Lower"]))*(np.abs(x)<.05)
+front=ss(.02,-.06,y); chk=np.exp(-((z-1.405)/.040)**2)*front*np.exp(-((np.abs(x)-.070)/.045)**2)
+d=np.zeros_like(H); d[:,0]=np.sign(x)*chk*.002; d[:,1]=-chk*.003; shift(h,d)
+squash(h,(0,-.15,1.43),(.74,.97,.84),(.036,.05,.034),move=(0,.0,.003))                 # small nose
+squash(h,(0,-.14,1.388),(.86,1,.80),(.060,.07,.034))
+squash(h,(0,-.12,1.335),(.90,1,.90),(.07,.09,.05),move=(0,0,.004))                       # small chin
+squash(h,(.103,.0,1.452),(.72,.72,.72),(.075,.075,.085),True)                             # small ears
+EY=[O[n] for n in("GEO-rain-eyes","GEO-rain-eye_cornea","GEO-rain-eye_dots","GEO-rain-eyelashes","GEO-rain-head","GEO-rain-eyebrows")]
+eyes_bigger(EY,(.047,-.089,1.474),1.13,.043,.080)
+b=O["GEO-rain-eyebrows"]; B=coords(b); ax=np.abs(B[:,0]); order=np.argsort(B[:,0]); mid=np.interp(B[:,0],B[order][::12,0],np.convolve(np.pad(B[order,2],12,mode="edge"),np.ones(25)/25,"valid")[::12])
+u=(ax-ax.min())/(np.ptp(ax)); d=np.zeros_like(B); d[:,2]=-(B[:,2]-mid)*(.60+.05*u)+.0095*(1-u)-.0035*u+.006*np.sin(np.pi*u)*.5+.003; d[:,0]=np.sign(B[:,0])*.003*(1-u); shift(b,d)
+H=coords(h); x,y,z=H.T
+attr(h,"blush",.42*np.exp(-((np.abs(x)-.070)/.024)**2-((z-1.415)/.019)**2)*front); attr(h,"lips",lipw*.40)
 # --- colours
 tint(bpy.data.materials["MAT-rain.eyes"],"Base Color",.02,1.0,.42,True)
 tint(bpy.data.materials["MAT-rain.hair"],"Base Color",.5,.55,.34)
-hr=O["GEO-rain-hair_main"]; HP=coords(hr); gv=ss(.045,.08,np.abs(HP[:,0]))*ss(-.045,-.085,HP[:,1])
-ga=hr.data.attributes.new("grey","FLOAT","POINT"); ga.data.foreach_set("value",gv.astype(np.float32))
-t=bpy.data.materials["MAT-rain.hair"].node_tree
-for q in [x for x in t.nodes if x.type=="BSDF_PRINCIPLED"]:
-    src=q.inputs["Base Color"].links[0].from_socket; at=t.nodes.new("ShaderNodeAttribute"); at.attribute_name="grey"; mx=t.nodes.new("ShaderNodeMix"); mx.data_type="RGBA"
-    mu=t.nodes.new("ShaderNodeMath"); mu.operation="MULTIPLY"; mu.inputs[1].default_value=.2; t.links.new(at.outputs["Fac"],mu.inputs[0]); t.links.new(mu.outputs[0],mx.inputs["Factor"]); t.links.new(src,mx.inputs[6]); mx.inputs[7].default_value=(.30,.28,.27,1); t.links.new(mx.outputs[2],q.inputs["Base Color"])
+for n in("MAT-rain.body","MAT-rain.hands"): warm(bpy.data.materials[n],(1.30,1.10,.98),(.62,.13,.07),(.50,.075,.07))
+hr=O["GEO-rain-hair_main"]; hm,_,_=newmat("bun","#1a100c",.42,coat=.1); dark_hair(bpy.data.materials["MAT-rain.hair"],.40)
 for n in("MAT-rain.eyebrows",): tint(bpy.data.materials[n],"Base Color",.5,.6,.5)
 # --- bun, twisted like a coil
 n,m=60,140; T=np.linspace(.001,np.pi-.001,n)[:,None]; F=np.linspace(0,2*np.pi,m,endpoint=False)[None]
 r=1+.075*(np.abs(np.sin(2.5*(F+1.9*T)))-.5)+.012*np.sin(26*(F+1.9*T)); r=r*(1-.16*np.exp(-(T/.33)**2))
 B=np.stack([np.sin(T)*np.cos(F)*r*.062,np.cos(T)*np.ones_like(F)*r*.044,np.sin(T)*np.sin(F)*r*.058],-1); B=B@np.array(Euler((-.12,0,0)).to_matrix()).T+V(0,.135,1.555)
-hm,_,_=newmat("bun","#1a100c",.42,coat=.15); bone_weight(grid("bun",B,hm,col,True),rig,"DEF-Head")
+bone_weight(grid("bun",B,hm,col,True),rig,"DEF-Head")
 g=[]  # a string of jasmine round the bun
 gm,_,_=newmat("gajra","#f7f0dc",.6,sss=.2)
 for i in range(30):
@@ -55,7 +55,7 @@ for i in range(30):
 for o in g: bone_weight(o,rig,"DEF-Head")
 dg=bpy.context.evaluated_depsgraph_get()
 hb=BVHTree.FromObject(h,dg)
-bm,_,_=newmat("bindi","#8e1020",.45); c,nn,_,_=hb.ray_cast(Vector((0,-1,1.527)),Vector((0,1,0)))
+bm,_,_=newmat("bindi","#8e1020",.45); c,nn,_,_=hb.ray_cast(Vector((0,-1,1.533)),Vector((0,1,0)))
 u,w=np.meshgrid(np.linspace(0,np.pi/2,6),np.linspace(0,2*np.pi,24)); D=np.stack([np.sin(u)*np.cos(w)*.0058,-np.cos(u)*.0016,np.sin(u)*np.sin(w)*.0058],-1); q=np.array(Vector((0,-1,0)).rotation_difference(nn).to_matrix())
 bone_weight(grid("bindi",D@q.T+np.array(c),bm,col),rig,"DEF-Forehead_2.M")
 # --- blouse: the skin's own shape, a little out, cut in the shader
@@ -215,6 +215,6 @@ for sd,sg in(("L",1),("R",-1)):
 bpy.context.view_layer.update()
 for sd in "LR":
     c=pb["ACT-Lips_Corner."+sd]; print("lip lock",list(c.lock_location),[ (k.type,k.min_x if hasattr(k,'min_x') else '') for k in c.constraints])
-    c.location=(0,.013,.004)
+    c.location=(0,.011,.003)
 if True:
     shot(s,"face",(-.42,-1.65,1.50),(0,0,1.40),80)
