@@ -17,7 +17,7 @@ for i,(n,v) in enumerate(T):
     for b in r.pose.bones: 
         if b.name in U if i else False: b.matrix_basis=Matrix()
     if isinstance(v,dict):
-        U=set(face(WHO,**{k:z for k,z in v.items() if k!="jaw"}))
+        v=dict(Z0,**v); v["jaw"]=tame(WHO,v,v["jaw"]); U=set(face(WHO,**{k:z for k,z in v.items() if k!="jaw"}))
         if v.get("jaw"): j=r.pose.bones[c["jaw"]]; j.rotation_mode="XYZ"; j.rotation_euler=(v["jaw"],0,0); U.add(j.name)
     elif v[0]=="B":
         U=set()

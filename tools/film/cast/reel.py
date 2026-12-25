@@ -19,6 +19,11 @@ mu=Player("mummy",(-.20,-1.0,0),.36,Clip("03_Standing_Conversation_02",425,n),fe
   look=[(0,0,(.30,-1.35,1.62)),(1.05,.09,(.30,-1.35,1.62)),(4.30,.09,(.05,-1.4,1.20)),(5.25,.09,(.45,-1.7,1.60)),(6.0,.09,(.10,-3.2,1.50)),(7.45,.09,(.10,-3.2,1.50)),(7.75,.09,(.42,-1.8,1.60)),(9.45,.09,(.40,-1.5,1.30)),(11.2,.09,(.40,-1.6,1.62)),(14.3,.09,(.42,-1.9,1.60)),(16.8,.09,(.10,-3.0,1.55)),(17.45,.09,(.42,-1.9,1.60))],
   feel=[(0,0,feel("panic",.75)),(.42,.2,feel("panic",1.05)),(1.1,.3,feel("ohno",.9)),(1.80,.22,feel("shock",.85)),(2.55,.4,feel("plead",.9)),(4.35,.25,feel("angry",.6)),(5.3,.22,feel("panic",.9)),(6.0,.22,feel("ohno",.95)),(6.55,.2,feel("shock",.7)),(6.98,.12,feel("angry",1.05)),(7.70,.38,feel("sad",1.05)),(9.7,.4,feel("confused",.8)),(11.35,.4,feel("plead",.7)),(12.9,.35,feel("confused",.9)),(13.85,.35,feel("warm",.6,wide=.7)),(14.42,.25,feel("confused",.9,smile=.3)),(15.20,.28,feel("joy",.8,wide=.9,lid=.1,brow=1.1)),(16.35,.2,feel("shock",.45,smile=1.0)),(16.85,.22,feel("laugh",1)),(17.62,.35,feel("sly",.95)),(18.55,.25,feel("joy",.75,browL=.7)),(19.35,.3,feel("sly",1.3,stretch=1.0,teeth=.25))],
   blink=[22,46,103,143,179,232,268,312,345,378,408,436,486],life=.22)
+ROLLS=[]   # play.py sets these as the mouth opens
+for o_ in bpy.data.objects:   # the model's own roll-in thins his lips, or they look swollen when the mouth opens
+    ks=o_.data.shape_keys if o_.type=="MESH" else None
+    for k_ in(ks.key_blocks if ks else []):
+        if k_.name in("RIG-snow-Lip_Upper_RollIn","RIG-snow-Lip_Lower_RollIn"): print("roll",o_.name,k_.name,k_.driver_remove("value")); ROLLS.append(k_)
 hang=((-.27,-.06,.905),(.0,-.18,-1),(.95,-.1,0),(-.5,.35,1.1),"relax",.3); hangL=((.27,-.06,.905),(.0,-.18,-1),(-.95,-.1,0),(.5,.35,1.1),"relax",.3)
 shrug=((.215,-.285,1.125),(.52,-.74,.34),(-.12,-.22,.97),(.46,.20,1.0),"open",1); half=((.26,-.20,1.02),(.35,-.85,.15),(-.55,-.1,.8),(.46,.25,1.0),"relax",.6)
 

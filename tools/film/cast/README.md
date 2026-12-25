@@ -50,5 +50,8 @@ Then `text.ts` and `finish.sh` with the plan in `stories/upi-cast/`.
 ## Emotions
 
 `face.py` has `MOOD`, 12 named emotions (joy laugh warm panic shock confused angry sad plead sly smug ohno), used as `feel("panic", .9, wide=1)`.
-Play them near full strength: weak ones look blank on a phone. `play.py` keeps the emotion on the face while the mouth talks. The listener needs
+Play eyes and brows near full strength: weak ones look blank on a phone. `play.py` keeps the emotion on the face while the mouth talks. The listener needs
 a reaction for every line too. `bash moods.sh` renders the sheet for both rigs.
+
+`tame()` in `face.py` keeps the mouth where the lips still follow their corners (beyond that they turn boxy); eyes and brows stay at full strength.
+Aarav's lips use the rig's own roll-in as the mouth opens. Check with `python3 mouths.py <frames> out.jpg` before sending a film.

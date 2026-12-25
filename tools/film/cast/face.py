@@ -28,14 +28,22 @@ MOOD=dict(
  laugh=dict(smile=2.1,stretch=1.1,jaw=.36,lid=.95,droop=.45,brow=.7,cheek=1.2),
  warm=dict(smile=1.5,stretch=.75,lid=.35,brow=.35,inner=.35,cheek=.7),
  panic=dict(brow=1.1,inner=1.1,wide=1.4,smile=-.9,stretch=.8,jaw=.24,teeth=.5),
- shock=dict(brow=1.7,wide=1.6,inner=.2,jaw=.42,pucker=.45,smile=-.3),
+ shock=dict(brow=1.7,wide=1.6,inner=.2,jaw=.40,pucker=.15,smile=-.15),
  confused=dict(browL=1.5,browR=-.35,knit=.6,wide=.3,squint=.1,smile=-.5,skew=.6,smL=.4),
- angry=dict(knit=1.6,brow=-.45,outer=1.0,squint=.35,smile=-1.1,stretch=.6,teeth=.8,sneer=.4,jaw=.08),
+ angry=dict(knit=1.6,brow=-.45,outer=1.0,squint=.35,smile=-.7,stretch=.1,teeth=.3,sneer=.3,jaw=.05),
  sad=dict(inner=1.9,brow=.15,outer=-.7,knit=.4,droop=.30,smile=-1.8,pout=1.1),
  plead=dict(inner=1.9,brow=.6,outer=-.4,wide=.8,smile=-1.0,pout=.8),
  sly=dict(browL=1.2,browR=-.2,droop=.42,lid=.45,smile=.9,smL=1.1,stretch=.6,skew=.6,cheek=.6),
  smug=dict(brow=.45,droop=.35,lid=.3,smile=1.3,stretch=.8,smL=.5,cheek=.5),
  ohno=dict(brow=1.2,inner=1.5,wide=1.5,smile=-1.0,stretch=1.2,teeth=1.1,jaw=.05))
+TAME=1.0
+def tame(who,e,jaw):
+    """Keeps the mouth in the range where the lips still follow their corners; eyes and brows are left alone. Returns the jaw."""
+    lim=lambda v,m:m*math.tanh(v/m); q=TAME*(.88 if who=="son" else 1); jaw=lim(jaw,.34*q); o=min(1,max(0,jaw)/.30)
+    e["skew"]=lim(e["skew"],.18*q); e["teeth"]=lim(e["teeth"],.30*q); e["pucker"]=lim(e["pucker"],.75*q); e["pout"]=lim(e["pout"],.55*q); e["sneer"]=lim(e["sneer"],.2)
+    for k in("smL","smR"): e[k]=lim(e[k],.28*q)
+    e["smile"]=lim(e["smile"],1.15*q)*(1-.22*o) if e["smile"]>0 else lim(e["smile"],.72*q)*(1-.40*o)   # an open mouth cannot also have corners pulled all the way
+    e["stretch"]=lim(e["stretch"],.55*q)*(1-.45*o); return jaw
 def feel(n,k=1,**more): return dict({a:b*k for a,b in MOOD[n].items()},**more)
 SHAPES={ # finger bends (knuckle, middle, tip) for index..little, then thumb (in, bend) and how far the fingers spread
 "relax":([(.22,.35,.2),(.30,.42,.25),(.36,.48,.28),(.40,.50,.3)],(.10,.25),.05),
