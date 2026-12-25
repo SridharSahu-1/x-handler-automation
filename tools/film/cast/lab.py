@@ -39,3 +39,14 @@ def film(script:str,out:str,frames:int,samples:int=40,width:int=1080,machines:in
         for a,b in files.items(): (p/a).write_bytes(b); n+=1
         print(" ".join(x for x in log.splitlines() if x.startswith(("setup","pose","Trace")) or "Error" in x),log.splitlines()[-1])
     print(n,"pictures in",round(time.time()-t),"s")
+@app.local_entrypoint()
+def batch(jobs:str):
+    """jobs: script,script@out@args;; …  all in one go"""
+    J=[j.split("@") for j in jobs.split(";;")]
+    src=[("".join(pathlib.Path(p).read_text()+"\n" for p in j[0].split(",")),j[2]) for j in J]
+    for j,(log,files) in zip(J,gpu_many.starmap(src)):
+        p=pathlib.Path(j[1]); p.mkdir(exist_ok=True,parents=True); [q.unlink() for q in p.glob("*.jpg")]
+        for a,b in files.items(): (p/a).write_bytes(b)
+        pathlib.Path(j[1]+".log").write_text(log)
+@app.function(gpu="A10G",cpu=2,memory=8192,timeout=400,max_containers=6,scaledown_window=5,volumes={"/cast":vol})
+def gpu_many(src,args): return go(src,args)

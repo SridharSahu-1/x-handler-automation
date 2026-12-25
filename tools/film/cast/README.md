@@ -32,3 +32,11 @@ each Hindi sound in the recording for the mouth, `shot2.py` is the shot. `cal.py
 
     ./go.sh pv 14 360 5 "8;40;84" 3x1      # quick look at some frames
     ./go.sh shot/frames 28 1080 8 ""       # the whole shot
+
+## The full cast
+
+Seven adults, fair-skinned and restyled at the user's request: Riya, Naina, Simran, Mummy (`mummy_fair`) on the Rain rig; Aarav (the son),
+Kabir, Dev on the Snow rig. Same rigs, so `play.py` and `face.py` drive them all. `fair.py` = skin, lips, hair, cloth; `girl.py`, `boy.py`,
+`mama.py` = the characters; `show.py` = portraits and acting tests. Keep them stylish, never sexualised.
+
+    bash all.sh "riya naina simran mummy_fair aarav kabir dev" save     # build and save /<name>.blend in the volume
