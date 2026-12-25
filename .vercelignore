@@ -2,3 +2,5 @@
 .pglite
 public/generated
 samples
+lib/video/toys
+__pycache__
