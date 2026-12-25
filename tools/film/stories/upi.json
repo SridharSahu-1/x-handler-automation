@@ -1,0 +1,142 @@
+{
+  "topic": "UPI new charges",
+  "facts": "On hold with no new date (Finance Ministry reply in Rajya Sabha, 22 Dec 2026). Proposed: 0.4% on eligible merchant payments above ₹2,000, paid by the merchant. Person-to-person stays free.",
+  "sources": [
+    "https://news24online.com/business/upi-payment-charges-government-keeps-mdr-rollout-on-hold-no-new-date-announced-what-merchants-and-users-should-know/965771",
+    "https://www.angelone.in/news/economy/upi-mdr-charges-npci-s-proposed-merchant-fee-rollout-put-on-hold-no-new-date-announced"
+  ],
+  "cast": [
+    "mummy",
+    "son"
+  ],
+  "enter": true,
+  "chat": [
+    "Forwarded many times",
+    "UPI par charge lag gaya!!",
+    "Har payment par paisa katega",
+    "Yeh message 10 logon ko bhejo"
+  ],
+  "news": [
+    "UPI charge",
+    "ON HOLD",
+    "No new date announced"
+  ],
+  "card": {
+    "line": 4,
+    "title": "Proposed: 0.4%",
+    "note": "₹2,000+ ki merchant payments pe. Dukaandaar dega. Abhi on hold."
+  },
+  "lines": [
+    {
+      "who": "mummy",
+      "say": "बेटा! यूपीआई पे चार्ज लग गया!",
+      "cap": "Beta! UPI pe charge lag gaya!",
+      "shot": "enter",
+      "do": {
+        "mummy": "rush",
+        "son": "surprise"
+      }
+    },
+    {
+      "who": "son",
+      "say": "क्या? किसने बोला?",
+      "cap": "Kya? Kisne bola?",
+      "shot": "right",
+      "do": {
+        "mummy": "worry",
+        "son": "surprise"
+      }
+    },
+    {
+      "who": "mummy",
+      "say": "ये देख, ग्रुप पे आया है! हर पेमेंट पे पैसा कटेगा!",
+      "cap": "Yeh dekh, group pe aaya hai! Har payment pe paisa katega!",
+      "shot": "two",
+      "do": {
+        "mummy": "show",
+        "son": "look"
+      },
+      "mid": [
+        {
+          "at": 0.52,
+          "shot": "phone",
+          "do": {}
+        }
+      ]
+    },
+    {
+      "who": "son",
+      "say": "मम्मी, ये आधी खबर है। चार्ज अभी होल्ड पे है।",
+      "cap": "Mummy, yeh aadhi khabar hai. Charge abhi hold pe hai.",
+      "shot": "right",
+      "take": "son",
+      "do": {
+        "mummy": "listen",
+        "son": "read"
+      },
+      "mid": [
+        {
+          "at": 0.24,
+          "do": {
+            "son": "present"
+          }
+        },
+        {
+          "at": 0.5,
+          "shot": "phone",
+          "do": {}
+        }
+      ]
+    },
+    {
+      "who": "son",
+      "say": "और लगा भी, तो दुकानदार देगा, आप नहीं।",
+      "cap": "Aur laga bhi, toh dukaandaar dega, aap nahi.",
+      "shot": "two",
+      "do": {
+        "mummy": "hope",
+        "son": "count"
+      }
+    },
+    {
+      "who": "mummy",
+      "say": "मतलब, मेरे लिए फ्री?",
+      "cap": "Matlab, mere liye free?",
+      "shot": "left",
+      "do": {
+        "mummy": "hope",
+        "son": "sure"
+      }
+    },
+    {
+      "who": "son",
+      "say": "बिल्कुल फ्री!",
+      "cap": "Bilkul free!",
+      "shot": "two",
+      "do": {
+        "mummy": "relief",
+        "son": "sure"
+      }
+    },
+    {
+      "who": "mummy",
+      "say": "तो चल, पाँच हज़ार भेज दे!",
+      "cap": "Toh chal, ₹5,000 bhej de!",
+      "gap": 0.45,
+      "shot": "left",
+      "do": {
+        "mummy": "gimme",
+        "son": "sure"
+      },
+      "mid": [
+        {
+          "at": 1.12,
+          "shot": "punch",
+          "do": {
+            "son": "caught"
+          }
+        }
+      ]
+    }
+  ]
+}

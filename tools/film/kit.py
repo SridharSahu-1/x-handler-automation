@@ -1,4 +1,4 @@
-"""The test scene: Mummy brings chai, sits down, hands it over, and gets a hug. Everything is built and posed in code.
+"""The kit: people, a room, light and a camera, all built in code. director.py makes them act.
 
 World: X right, Z up, the camera looks along +Y. A body's own axes match the world's when it faces the camera.
 `pose(frame)` puts everything where it is at that frame, so frames can be drawn in any order, on any machine."""
@@ -370,13 +370,15 @@ class Head:
                 place(x, R, c, r)
 
 
-def hand_verts(curl, s):
-    """Wrist at the origin, fingers along +X, palm facing -Z, thumb on the s side of Y."""
+def hand_verts(curl, s, point=0):
+    """`point` straightens the first finger. Wrist at the origin, fingers along +X, palm facing -Z, thumb on the s side of Y."""
     out = []
     U, W = sphere_dirs(14, 20)
     out.append(np.stack([np.cos(W) * np.cos(U) * .036 + .034, np.cos(W) * np.sin(U) * .034, np.sin(W) * .019], 1))
+    bent = curl
     for i in range(5):
         thumb = i == 4
+        curl = bent * (1 - point) if i == 0 else bent
         base = V(.02, s * .026, -.006) if thumb else V(.056 - .004 * abs(i - 1.2), s * (.024 - .0165 * i), 0)
         L = [.02, .02, .014] if thumb else [(.021, .024, .022, .017)[i]] * 2 + [.013]
         d = nrm(V(.55, s * .8, -.25)) if thumb else V(1, s * (.10 - .07 * i), 0)
@@ -405,7 +407,7 @@ def hand_faces():
 # ---------- people ----------
 class Person:
     def __init__(self, k):
-        self.k = k
+        self.k, self.wrists = k, [None, None]
         self.head = Head(k)
         self.neck = tube("neck", 8, 24, k["skin"])
         top = k["top"]
@@ -469,7 +471,7 @@ class Person:
         self.head.pose(c, rot(*p["head"]), p["open"], p["wide"], p["smile"], p["lid"], p["squint"], p["brow"], p["sad"], p["gaze"])
         for i, (h, s) in enumerate(self.hands):
             S = N + Rc @ V(s * k["shoulder"], 0, -.065)
-            W, d, n, curl = p["hands"][i]
+            W, d, n, curl, point = p["hands"][i]
             d = nrm(d); n = nrm(n - d * np.dot(n, d))
             E, W2 = ik(S, W, *k["arm"], p["elbows"][i])
             q = bend(S, E, W2 + d * .012, 40)
@@ -485,10 +487,12 @@ class Person:
             else:
                 r = caps(np.interp(g, [0, .4, 1], [.066, .06, .055]), 28, .2, .02)
             move(self.sleeves[i], loft(seg(0, cut, 28), r, r, ref, 28))
-            move(self.arms[i], loft(seg(.3, 1, 24), np.interp(np.linspace(0, 1, 24), [0, .5, 1], [.045, .041, .029]), np.interp(np.linspace(0, 1, 24), [0, .5, 1], [.045, .041, .026]), ref, 24))
-            move(h, hand_verts(curl, -s))
+            g24, end = np.linspace(0, 1, 24), caps(1, 24, 0, .10)   # the wrist is closed: a phone held up shows it from above
+            move(self.arms[i], loft(seg(.3, 1.0, 24), np.interp(g24, [0, .5, 1], [.045, .041, .031]) * end, np.interp(g24, [0, .5, 1], [.045, .041, .028]) * end, ref, 24))
+            move(h, hand_verts(curl, -s, point))
             R = np.stack([d, np.cross(-n, d), -n], 1)
             place(h, R, W2, k["hand"])
+            self.wrists[i] = (W2, d, n)   # where the hand really got to, for whatever it holds
             for (cs, j, o) in self.cuffs:
                 if cs == s:
                     at, ax = seg(.86 - j * .035, .87 - j * .035, 2)
@@ -649,158 +653,8 @@ mummy = Person(dict(shared, who="mummy", R=.265, skin=mat("skinM", "#c98a5e", .4
 son = Person(dict(shared, who="son", R=.255, skin=mat("skinS", "#c08258", .5, sss=.22), hair=mat("hairS", "#1a100c", .38, coat=.3), brow=.034, lip=mat("lipS", "#94523c", .65, sss=.2, spec=.2), lipr=.015,
     top=mat("hoodie", "#f07a1d", .9, sheen=.6, bump=("noise", 300, .5)), trim=mat("rib", "#d9650f", .9, sheen=.4, bump=("wave", 90, .6)), jeans=mat("jeans", "#2c4a7c", .85, bump=("noise", 420, .5)), shoe=mat("shoe", "#d8342f", .5, coat=.2),
     torso=.33, shoulder=.14, arm=(.19, .19), hand=1.0))
-
-cup = tube("cup", 14, 48, mat("cup", "#f7f2e8", .18, coat=1))
-band = tube("band", 4, 48, mat("cupband", "#2b7f86", .2, coat=1))
-tea = soft("tea", (0, 0, 0), (.037, .037, .002), mat("tea", "#a8622e", .12, coat=.6), 1, n=8, m=40)
-ear_ = tube("cupear", 20, 12, cup.data.materials[0])
+PEOPLE = dict(mummy=mummy, son=son)
 
 cam = bpy.data.cameras.new("c"); camo = bpy.data.objects.new("c", cam); bpy.context.collection.objects.link(camo); bpy.context.scene.camera = camo
 cam.sensor_fit = "HORIZONTAL"; cam.sensor_width = 36; cam.lens = 80
 cam.dof.use_dof = True; cam.dof.aperture_fstop = 1.1
-
-# ---------- the acting ----------
-SAY = DATA["say"]  # when each line starts
-T1, T2 = SAY
-MOUTH = [mouth_track(DATA["lips"][0], T1, DATA["loud"][0]), mouth_track(DATA["lips"][1], T2, DATA["loud"][1])]
-END1, END2 = T1 + DATA["lips"][0][-1][1], T2 + DATA["lips"][1][-1][1]
-GIVE = END1 - .25          # the cup changes hands
-HUG = END2 - .15
-WALK, TURN, SIT = 2.5, 2.95, 3.75
-X0, X1, STEP = -1.62, -.36, .21
-
-
-def blink(t, times):
-    return max([0] + [1 - abs((t - b) / .075) if abs(t - b) < .075 else 0 for b in times])
-
-
-def stride(t, side):
-    """A foot's place along the walk, its height and its pitch. Planted feet don't slide."""
-    n = round((X1 - X0) / STEP)
-    T = WALK / n
-    u = t / T
-    i = math.floor(u)
-    if i >= n:
-        return X1, 0, 0
-    mine = (i % 2 == 0) == (side < 0)
-    fr = u - i
-    lastp = lambda j: min(X1, X0 + STEP * (j + .5))
-    if mine:
-        w = ease(fr)
-        return lastp(i - 1) + (min(X1, lastp(i + 1)) - lastp(i - 1)) * w, .055 * math.sin(fr * math.pi), .5 * math.sin(fr * 2 * math.pi) * -1
-    return lastp(i), 0, .25 * max(0, fr - .6)
-
-
-def pose(frame):
-    t = frame / FPS
-    walk = 1 - ease((t - WALK + .25) / .35)
-    turn = ease((t - WALK + .15) / (TURN - WALK + .25))
-    sit = ease((t - TURN) / (SIT - TURN))
-    hug = ease((t - HUG) / .8)
-    beat = t / (WALK / round((X1 - X0) / STEP))
-    sq = hug * (.5 + .5 * math.sin(max(0, t - HUG - .8) * 2.6))  # a slow squeeze
-    # the cup
-    C = K(t, (0, (0, 0, 0)), (.01, (0, 0, 0)))
-    carry = V(X0 + (X1 - X0) * min(1, t / WALK) + .20 * (1 - turn) + .13 * turn, -.62 - .02 * (1 - turn) - .20 * turn + .32 * sit, .66 - .02 * sit + .008 * math.sin(beat * 2 * math.pi) * walk)
-    offer, give, rest = V(.03, -.48, .70), V(.07, -.48, .70), V(.60, -.45, .50)
-    a, b, c = ease((t - T1 + .1) / .8), ease((t - GIVE) / .5), ease((t - GIVE - .45) / .8)
-    C = carry + (offer - carry) * a
-    C = C + (give - C) * b
-    C = C + (rest - C) * c + V(0, -.07, .05) * math.sin(c * math.pi)
-    # Mummy
-    yaw = 1.35 * (1 - turn)
-    x = X0 + (X1 - X0) * min(1, t / WALK)
-    P = V(x, -.62 + .45 * sit, .42 - .055 * sit - .05 * math.sin(sit * math.pi) * 0 + .012 * abs(math.sin(beat * math.pi)) * walk) + V(.05, .03, 0) * hug
-    lean = .55 * math.sin(sit * math.pi) + .04 * walk
-    talk = 1 if T1 < t < END1 else 0
-    hy, hp, hr = K(t, (0, (1.2, .05, 0)), (1.2, (.95, .02, .06)), (2.3, (.9, .05, 0)), (3.0, (.25, .12, 0)), (3.8, (.35, .1, 0)), (4.2, (.8, .03, .06)), (END1, (.78, .05, .08)), (GIVE + .5, (.72, .22, .02)), (T2 + .2, (.8, .06, .08)), (HUG, (.75, .1, .06)), (HUG + .8, (.38, .20, .20)), (20, (.38, .20, .20)))
-    o, w = MOUTH[0][frame]
-    hp += .05 * o * talk + .03 * wob(t * 2, 1) * talk
-    feet = []
-    for s in (-1, 1):
-        fx, fz, fp = stride(t, s)
-        away = V(fx, -.62 + s * -.055, fz)          # walking to the right, her left foot is the far one
-        here = V(X1 + s * .06, -.62, 0)
-        feet.append((away + (here - away) * turn, 1.35 * (1 - turn), fp * walk))
-    mid = (feet[0][0] + feet[1][0]) / 2
-    hem = V(mid[0], mid[1], .03) + V(-.02 * walk, 0, 0)
-    knee = V(P[0], P[1] - .25, P[2] + .02)
-    stand = np.linspace(P + V(0, 0, .03), hem, 12)
-    seated = np.concatenate([np.linspace(P + V(0, .0, .03), knee, 6), np.linspace(knee + V(0, -.05, -.05), V(P[0], P[1] - .33, .03), 6)])
-    R = rot(yaw)
-    swing = math.sin(beat * math.pi) * .13 * walk
-    # her hands: [wrist, fingers' direction, palm's direction, curl]
-    gd = nrm(K(t, (0, (1, -.25, 0)), (WALK, (1, -.25, 0)), (TURN + .2, (.1, -1, 0)), (T1, (.2, -1, 0)), (T1 + .7, (1, -.25, 0)), (20, (1, -.25, 0))))
-    gn = nrm(K(t, (0, (.0, 1, 0)), (WALK, (.0, 1, 0)), (TURN + .2, (-1, 0, 0)), (T1, (-1, 0, 0)), (T1 + .7, (-.2, -1, 0)), (20, (-.2, -1, 0))))
-    far = C - gd * .05 - gn * .052 + V(0, 0, -.024)                    # the hand with the cup
-    lap = P + V(.10, -.30, .13)
-    let = ease((t - GIVE - .28) / .55)
-    L = far + (lap - far) * let + V(-.05, 0, .03) * math.sin(let * math.pi)
-    Ld, Ln, Lc = gd + (V(.25, -.95, -.15) - gd) * let, gn + (V(0, 0, -1) - gn) * let, 1.0 - .75 * ease(let * 2)
-    near = P + R @ V(-.24, -swing * 1.4 - .03, .02)
-    lap2 = P + V(-.12, -.29, .13)
-    N1 = near + (lap2 - near) * sit
-    Nd = nrm(R @ V(0, -.25, -1)) * (1 - sit) + V(.15, -.95, -.15) * sit
-    Nn = nrm(R @ V(1, 0, 0)) * (1 - sit) + V(0, 0, -1) * sit
-    wave = talk * ease((t - T1) / .4) * (1 - ease((t - END1 + .3) / .4))   # talks with the free hand
-    N1 = N1 + (P + V(-.17, -.27, .30 + .035 * wob(t * 3, 2)) - N1) * wave
-    Nd = Nd + (V(.25, -.5, .8) - Nd) * wave; Nn = Nn + (V(.8, -.3, -.3) - Nn) * wave
-    # the hug: one arm round his back, the other hand on his arm
-    son_x = .36 - .17 * hug
-    back = V(son_x + .10, -.0, .66 + .02 * math.sin(t * 2.6)); front = V(son_x + .03, -.315, .60 + .012 * sq)
-    L = L + (back - L) * hug + V(.05, -.10, .16) * math.sin(hug * math.pi); Ld = Ld + (V(1, -.35, -.1) - Ld) * hug; Ln = Ln + (V(0, -1, 0) - Ln) * hug; Lc = Lc + (.35 - Lc) * hug
-    N1 = N1 + (front - N1) * hug + V(0, -.10, .05) * math.sin(hug * math.pi); Nd = Nd + (V(1, .25, .25) - Nd) * hug; Nn = Nn + (V(.1, 1, 0) - Nn) * hug
-    happy = max(hug, .0)
-    mummy.pose(dict(t=t, pelvis=P, hips=(yaw + .10 * swing * 5 * walk, .0, .05 * math.sin(beat * math.pi) * walk), chest=(yaw + .38 * a * sit - .15 * hug, lean + .05 * a + .03 * math.sin(t * 1.9) * .3 - .09 * hug, .10 * a - .02 * hug - .03 * math.sin(beat * math.pi) * walk),
-        head=(hy + .02 * wob(t, 3), hp + .015 * wob(t, 4), hr + .015 * wob(t, 5)), open=o, wide=w, smile=.55 + .25 * hug + .1 * walk - .2 * o, lid=max(blink(t, (1.4, 3.05, 5.9, 7.6)), ease((t - HUG - .5) / .35)), squint=.25 + .75 * happy, brow=.35 + .5 * talk * (.5 + .5 * math.sin(t * 5)) + .5 * hug, sad=.35 * hug,
-        gaze=(K(t, (0, .1), (3.0, .1), (3.6, .25), (GIVE, .25), (GIVE + .3, .05), (GIVE + .9, .2), (20, .2)) * 1.0, float(K(t, (0, 0), (GIVE - .1, 0), (GIVE + .2, .25), (GIVE + .9, 0), (20, 0)))),
-        hands=[(N1, Nd, Nn, .35 + .1 * wob(t, 6) - .1 * hug), (L, Ld, Ln, Lc)], elbows=[nrm(R @ V(-.7, .5, -.6)) * (1 - hug) + V(-.5, -.6, -.6) * hug, nrm(R @ V(.6, .4, -.8)) * (1 - hug) + V(.2, .5, -.5) * hug], feet=feet, skirt=stand + (seated - stand) * sit, sit=sit))
-    # Son
-    P = V(.36 - .05 * hug, -.17 - .03 * hug, .365)
-    talk = 1 if T2 < t < END2 else 0
-    hy, hp, hr = K(t, (0, (-.25, .35, 0)), (.5, (-.25, .35, 0)), (1.0, (-.95, .0, -.05)), (2.4, (-.75, -.02, 0)), (3.8, (-.75, 0, .0)), (T1 + .5, (-.78, .0, -.08)), (GIVE - .2, (-.72, .22, 0)), (GIVE + .5, (-.3, .32, 0)), (T2 - .05, (-.7, .0, -.05)), (T2 + .9, (-.72, -.05, -.12)), (HUG, (-.62, .0, -.12)), (HUG + .8, (-.10, .20, -.42)), (20, (-.10, .20, -.42)))
-    o, w = MOUTH[1][frame]
-    hp += .05 * o * talk + .03 * wob(t * 2, 7) * talk
-    feet = []
-    for i, s in enumerate((-1, 1)):
-        k = math.sin(t * 3.1 + i * math.pi) * .035 * (1 - hug * .6)
-        feet.append((P + V(s * .085, -.30 + k * 1.3, -.235 + abs(k) * .3), s * .12, -.15 - k * 3))
-    take = ease((t - GIVE + .55) / .6)
-    sd = nrm(K(t, (0, (-.3, -1, 0)), (GIVE - .2, (-1, -.35, 0)), (GIVE + .45, (-1, -.35, 0)), (GIVE + 1.2, (-.25, -1, 0)), (20, (-.25, -1, 0))))
-    sn = nrm(K(t, (0, (-1, 0, 0)), (GIVE - .2, (.3, -1, 0)), (GIVE + .45, (.3, -1, 0)), (GIVE + 1.2, (-1, .25, 0)), (20, (-1, .25, 0))))
-    grab = (C if t > GIVE else offer) - sd * .05 - sn * .052 + V(0, 0, -.018 * (1 - c))
-    lapR, lapL = P + V(.13, -.26, .10), P + V(-.12, -.27, .10)
-    Rr = lapR + (grab - lapR) * take + V(0, -.05, .06) * math.sin(take * math.pi)
-    Rd = V(-.2, -1, -.1) + (sd - V(-.2, -1, -.1)) * take; Rn = V(0, 0, -1) + (sn - V(0, 0, -1)) * take
-    say = talk * ease((t - T2) / .35)
-    Ls = lapL + (P + V(-.10, -.25, .30 + .03 * wob(t * 3, 9)) - lapL) * say * (1 - hug)   # hand to his heart
-    waist = V(-.36 + .02, -.33, .53)
-    Ls = Ls + (waist - Ls) * hug + V(0, -.09, .06) * math.sin(hug * math.pi)
-    Lsd = V(.1, -1, -.1) + (V(.75, .3, .6) - V(.1, -1, -.1)) * say * (1 - hug); Lsd = Lsd + (V(-1, .28, .1) - Lsd) * hug
-    Lsn = V(0, 0, -1) + (V(.1, 1, 0) - V(0, 0, -1)) * max(say, hug)
-    son.pose(dict(t=t + .7, pelvis=P, hips=(-.12 - .2 * hug, 0, -.06 * hug), chest=(-.25 - .2 * take * (1 - c) - .30 * hug, .04 + .10 * take * (1 - c) + .24 * hug, -.05 - .36 * hug),
-        head=(hy + .02 * wob(t, 8), hp + .015 * wob(t, 9), hr + .015 * wob(t, 10)), open=o, wide=w, smile=float(K(t, (0, .2), (.9, .2), (1.3, .85), (20, .85))) - .25 * o, lid=max(blink(t, (.8, 2.7, 5.2, 7.2)), ease((t - HUG - .35) / .35), .25 * (1 - ease(t / .9))), squint=.25 + .75 * hug + .3 * talk, brow=.3 + .6 * ease((t - .7) / .4) * (1 - ease((t - 2) / .5)) + .5 * talk, sad=.25 * talk + .3 * hug,
-        gaze=(float(K(t, (0, 0), (.5, 0), (.75, -.3), (20, -.2))), float(K(t, (0, .2), (.5, .2), (.8, 0), (GIVE - .2, 0), (GIVE, .2), (GIVE + .6, .1), (T2 - .1, 0), (20, 0)))),
-        hands=[(Ls, Lsd, Lsn, .3), (Rr, Rd, Rn, .3 + .7 * ease((take - .7) / .3))], elbows=[V(-.5, -.1, -.8) * (1 - hug) + V(-.1, -.5, -.8) * hug, V(.8, .2, -.6)], feet=feet))
-    # the cup itself, upright whatever the hands do
-    z = np.concatenate([np.linspace(0, 1, 9), np.linspace(1, .25, 5)])
-    r = np.concatenate([np.interp(np.linspace(0, 1, 9), [0, .1, .5, 1], [.002, .026, .036, .043]), np.interp(np.linspace(1, .25, 5), [.25, 1], [.03, .040])])
-    move(cup, loft(C + np.outer(z * .085 - .042, V(0, 0, 1)) + V(0, 0, 1) * np.linspace(0, 1e-5, 14)[:, None], r, r, V(1, 0, 0), 48))
-    zz = np.linspace(.62, .78, 4); move(band, loft(C + np.outer(zz * .085 - .042, V(0, 0, 1)), np.interp(zz, [.5, 1], [.0367, .0437]), np.interp(zz, [.5, 1], [.0367, .0437]), V(1, 0, 0), 48))
-    place(tea, np.eye(3), C + V(0, 0, .026))
-    w = np.linspace(-1.9, 1.9, 20); dirh = nrm(V(.75, -.65, 0))
-    move(ear_, loft(C + np.outer(.033 + np.cos(w) * .024, dirh) + np.outer(np.sin(w) * .024, V(0, 0, 1)), .0055, .0055, np.cross(dirh, V(0, 0, 1)), 12))
-    # the camera: width of the picture in metres, and what it looks at
-    if t < T1 - .15:
-        u = ease(t / 3.4); at, wide_, off = V(min(-.06, X0 + (X1 - X0) * min(1, t / WALK) + .36 + .04 * u), -.3, .74), 1.62 - .12 * u, V(.25 - .1 * u, 0, .22)
-    elif t < T2 - .15:
-        u = (t - T1) / (T2 - T1); at, wide_, off = V(-.03 + .04 * u, -.3, .78), 1.22 - .06 * u, V(.35, 0, .12)
-    elif t < HUG + .05:
-        u = (t - T2) / (HUG - T2); at, wide_, off = V(.43, -.3, .80), .90 - .06 * u, V(-.7, 0, .06)
-    else:
-        u = ease((t - HUG) / 3); at, wide_, off = V(-.05, -.3, .78), 1.18 - .18 * u, V(.12, 0, .14)
-    dist = wide_ * cam.lens / 36
-    eye = at + nrm(V(off[0] * .5, -1, off[2] * .6)) * dist
-    camo.location = eye
-    camo.rotation_euler = Vector(at + V(0, 0, .10) - eye).to_track_quat("-Z", "Y").to_euler()
-    cam.dof.focus_distance = dist - .05
