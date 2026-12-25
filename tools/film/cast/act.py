@@ -19,8 +19,8 @@ class Clip:
     def q(s,b,t): return s.Q[t,s.N.index(b)]
     def p(s,b,t): return s.P[t,s.N.index(b)]
     def dir(s,a,b,t): return unit(s.p(b,t)-s.p(a,t))
-RIGS={"mummy":dict(rig="RIG-rain",hips="MSTR-Pelvis",chest="MSTR-Chest",clav="MSTR-Clavicle.",arm="FK-Upperarm_Parent.",fore="FK-Forearm.",hand="FK-Hand.",ik="IK-Hand_Parent.",pole="IK-Pole-Forearm.",neck="FK-Neck",head="FK-Head",jaw="MSTR-Jaw",tgt="TGT-Eyes",brow="MSTR-Eyebrow.",corner="ACT-Lips_Corner.",lidU="ACT-Eyelid_Upper.",lidL="ACT-Eyelid_Lower.",finger="FK-{f}{k}.",blink=-.036),
- "son":dict(rig="RIG-Snow",hips="HIP-Spine",chest="CHST-Spine",clav="FK-Shoulder.",arm="FK-UpperArm.",fore="FK-Forearm.",hand="FK-Wrist.",ik="IK-Wrist.",pole="POLE-Arm.",neck="FK-Neck",head="FK-Head",jaw="Jaw",tgt="TGT-Eyes",brow="MSTR-Eyebrow.",corner="ACT-Lips_Corner.",lidU="MSTR-Eyelid_Upper.",lidL="MSTR-Eyelid_Lower.",finger="FK-Finger_{f}{k}.",blink=-.030)}
+RIGS={"mummy":dict(rig="RIG-rain",hips="MSTR-Pelvis",chest="MSTR-Chest",clav="MSTR-Clavicle.",arm="FK-Upperarm_Parent.",fore="FK-Forearm.",hand="FK-Hand.",ik="IK-Hand_Parent.",pole="IK-Pole-Forearm.",neck="FK-Neck",head="FK-Head",jaw="MSTR-Jaw",tgt="TGT-Eyes",brow="MSTR-Eyebrow.",corner="ACT-Lips_Corner.",lidU="ACT-Eyelid_Upper.",lidL="ACT-Eyelid_Lower.",finger="FK-{f}{k}.",blink=-.022),
+ "son":dict(rig="RIG-Snow",hips="HIP-Spine",chest="CHST-Spine",clav="FK-Shoulder.",arm="FK-UpperArm.",fore="FK-Forearm.",hand="FK-Wrist.",ik="IK-Wrist.",pole="POLE-Arm.",neck="FK-Neck",head="FK-Head",jaw="Jaw",tgt="TGT-Eyes",brow="MSTR-Eyebrow.",corner="ACT-Lips_Corner.",lidU="MSTR-Eyelid_Upper.",lidL="MSTR-Eyelid_Lower.",finger="FK-Finger_{f}{k}.",blink=-.0255)}
 VIS={"X":(0,1),"A":(0,.95),"B":(.20,1.05),"C":(.50,1.0),"D":(1,1.0),"E":(.55,.60),"F":(.25,.30),"G":(.15,.95),"H":(.4,.95)}
 def mouth(D,who):
     n=D["frames"]*4; raw=np.tile([0.,1.],(n,1)); e=np.zeros(n)

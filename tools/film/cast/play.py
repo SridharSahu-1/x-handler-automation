@@ -67,11 +67,14 @@ class Player(Actor):
         r=np.random.RandomState(500+int(t*1.6)); e=track(t,o["look"],0)+r.uniform(-1,1,3)*[.025,0,.018]
         ec=np.array(s.pb[c["head"]].matrix)[:3,3]+H@np.array([0,-.09,.10]); v=H.T@(np.array(s.rig.matrix_world.inverted()@Vector(e))-ec); ya=np.clip(math.atan2(v[0],-v[1]),-.36,.36); pi=np.clip(math.atan2(v[2],math.hypot(v[0],v[1])),-.30,.14)
         s.put(c["tgt"],None,ec+H@np.array([math.sin(ya)*math.cos(pi),-math.cos(ya)*math.cos(pi),math.sin(pi)])*1.1)
-        E=track(t,o["feel"],.10); E=dict(Z0,**E); jaw=(E["jaw"]*(1-tk)+tk*(.03+.33*op))*(1-min(1,pr*1.2)); E["brow"]+=.30*max(0,en-.45)*tk; E["stretch"]=E["stretch"]*(1-.5*tk)+tk*st*.75; E["pucker"]=E["pucker"]*(1-tk)+tk*pu*.9; E["smile"]*=1-.45*tk; E["pout"]*=1-tk; E.pop("_",0)
+        E=track(t,o["feel"],.16); E=dict(Z0,**E); shut=min(1,pr*1.2)   # the emotion stays on the face while the mouth talks through it
+        jaw=(E["jaw"]*(1-.70*tk)+tk*(.03+.33*op))*(1-shut); E["brow"]+=.45*max(0,en-.45)*tk; E["stretch"]=E["stretch"]*(1-.25*tk)*(1-.7*pu)+tk*st*.6; E["pucker"]=E["pucker"]*(1-tk)+tk*pu*.9
+        for a_ in("smile","smL","smR"): E[a_]*=1-tk*(.12+.35*pu)
+        E["pout"]*=1-.7*tk; E["teeth"]*=(1-.45*tk)*(1-shut); E["skew"]*=1-.4*tk; E["inner"]*=.78 if s.who=="mummy" else 1; E.pop("_",0)
         for n in(c["tgt"],): pass
         s.pb[c["jaw"]].rotation_quaternion=s.jq(jaw); s.key.add(c["jaw"]); s.key|=set(face(s.who,**{a:b for a,b in E.items() if a!="jaw"}))
         if s.K:
-            for x in"LR": s.K.key_blocks["Smile."+x].value=max(0,E["smile"])*.7
+            for x in"LR": s.K.key_blocks["Smile."+x].value=0
         bl=s.blink[f]; dn=max(0,-pi-.08)
         for x in"LR": U,L=s.pb[c["lidU"]+x],s.pb[c["lidL"]+x]; U.location.y+=s.base*(1-max(0,min(1,E["wide"])))-dn*.030; U.location.y=U.location.y*(1-bl)+c["blink"]*bl; L.location.y+=bl*.004
         up_()
