@@ -151,4 +151,15 @@ describe("midnight drama", () => {
     const f = await makeFilm(ex, dir, null, { seed: 1 });
     for (const s of f.shots) expect(f.draw(Math.round(((s.from + s.to) / 2) * 24), new Map()).svg).not.toMatch(/NaN|undefined/);
   });
+  it("plays an almost-kiss that a phone call breaks, with a letter and a locked door before it", async () => {
+    const { planShots, makeFilm } = await import("@/lib/video/pixel/board");
+    const two: Direction = { ...dir, cast: ["zoya", "vikram"], walkIn: false, closing: "almost", guest: undefined, arm: undefined, intro: { who: "rhea", card: "Baat karo" }, letter: { line: 1, text: ["Zoya,", "Mujhe bheja gaya."] }, near: 2, caller: "Fiancé" };
+    const p = planShots(ex, two), kinds = p.shots.map((s) => s.kind);
+    expect(kinds[0]).toBe("intro");
+    expect(kinds.slice(-5)).toEqual(["near", "near", "almost", "call", "stare"]);
+    expect(p.lines[1][0]).toBeGreaterThanOrEqual(p.shots.find((s) => s.kind === "letter")!.to);
+    for (let i = 1; i < p.shots.length; i++) expect(p.shots[i].from).toBeCloseTo(p.shots[i - 1].to, 5);
+    const f = await makeFilm(ex, two, null, { seed: 1 });
+    for (const s of f.shots) for (const k of [0.1, 0.5, 0.9]) expect(f.draw(Math.round((s.from + (s.to - s.from) * k) * 24), new Map()).svg).not.toMatch(/NaN|undefined/);
+  });
 });

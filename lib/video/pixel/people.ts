@@ -272,12 +272,16 @@ export function head(K: Kit, P: Person, x: number, y: number, s: number, e0: Fac
 }
 
 /** Chest up, facing us. `y` is the middle of the face; hands are screen positions. */
-export function bust(K: Kit, P: Person, x: number, y: number, s: number, e0: Face & { L?: Hand; R?: Hand }) {
+export const bust = (K: Kit, P: Person, x: number, y: number, s: number, e: Face & { L?: Hand; R?: Hand }) => body(K, P, x, y, s, e, false);
+/** Only the arms, to lay over someone standing in front. */
+export const bustArm = (K: Kit, P: Person, x: number, y: number, s: number, e: Face, hands: { L?: Hand; R?: Hand }) => body(K, P, x, y, s, { ...e, ...hands }, true);
+function body(K: Kit, P: Person, x: number, y: number, s: number, e0: Face & { L?: Hand; R?: Hand }, only: boolean) {
   const e = { ...REST, ...e0 }, sh = e.shrug * 70, saree = P.wear === "saree", br = e.br;
   const X = (v: number) => x + v * s, Y = (v: number) => y + v * s + br, D = (str: string) => place(str, X, Y);
   const wide = P.sex === "female" && !saree ? 0.9 : 1, col = P.c, col2 = P.c2;
   const torso = D(`M${-190 * wide} ${330 - sh}Q${-370 * wide} ${372 - sh} ${-400 * wide} ${560 - sh}L${-390 * wide} 1500L${390 * wide} 1500L${400 * wide} ${560 - sh}Q${370 * wide} ${372 - sh} ${190 * wide} ${330 - sh}Z`);
   const neck = (deep: number) => { K.p(D(`M-96 190L-118 ${380 - sh}Q0 ${deep} 118 ${380 - sh}L96 190Z`), P.skin2); };
+  if (!only) {
   hairBehind(K, P, X(e.lean * 60), y + br * 1.6 - e.shrug * 8, s, e);
   K.p(torso, col);
   if (saree) {
@@ -342,6 +346,7 @@ export function bust(K: Kit, P: Person, x: number, y: number, s: number, e0: Fac
   K.clip(D(`M-98 190L-120 ${386 - sh}Q0 486 120 ${386 - sh}L98 190Z`), () => K.p(el(X(e.lean * 60 + e.turn * 20), Y(262), 150 * s, 92 * s), "#5a2a2c", { flat: true, op: 0.42 }));
   K.clip(torso, () => { K.p(D("M-420 420Q-250 700 -300 1500L-420 1500Z"), "#2a2145", { flat: true, op: 0.2 }); K.p(D("M-420 1050L420 980L420 1500L-420 1500Z"), "#2a2145", { flat: true, op: 0.14 }); });
   head(K, P, X(e.lean * 60), y + br * 1.6 - e.shrug * 8, s, e);
+  }
 
   const arms = [-1, 1].flatMap((d) => {
     const q = d < 0 ? e0.L : e0.R;

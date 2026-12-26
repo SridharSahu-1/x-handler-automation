@@ -67,6 +67,13 @@ export function pixelSound(film: Pick<Film, "shots" | "lines" | "seconds">, d: D
     if (q.kind === "arrive") step(0.1, 1.4);
     if (q.kind === "leave") step(0.6, 2.6);
     if (q.kind === "enter") { bell(q.from + 0.1, 1760, 0.06, 4); bell(q.from + 0.26, 1396.9, 0.05, 4); step(0.2, 1.5); }
+    if (q.kind === "intro") { for (const k of [0.25, 0.42, 0.55, 0.8]) bell(q.from + k, 2637 + 400 * k, 0.03, 16); tap(q.from + 0.08, 0.4, 200, 2200); tap(q.from + 0.2, 0.3, 300, 3000); }
+    if (q.kind === "letter") { for (const k of [0, 0.22, 0.4]) hiss(q.from + k, 0.24, 1500, 7000, 0.07, hump(0.24)); chirp(q.from + 2.3, 0.09, 700, 1800, 0.08); }
+    if (q.kind === "almost") { // Two hearts, faster as they get closer, and then the phone.
+      for (let t = 0.1, g = 0.86; t < 2.6; t += g, g *= 0.86) for (const [k, v] of [[0, 0.5], [0.17, 0.34]] as const) put(q.from + t + k, 0.2, v, (x) => Math.sin(TAU * (62 - 60 * x) * x) * Math.exp(-x * 20));
+      for (const k of [2.75, 2.93, 3.3, 3.48, 3.85, 4.03]) put(q.from + k, 0.14, 0.09, (x) => Math.sign(Math.sin(TAU * 160 * x)) * hump(0.14, 0.5)(x));
+    }
+    if (q.kind === "call") for (const k of [0, 0.2, 0.4, 1, 1.2, 1.4]) { bell(q.from + k, 1046.5, 0.09, 9); bell(q.from + k + 0.1, 1318.5, 0.08, 9); }
     if (q.kind === "arm") { hiss(q.from, 0.3, 400, 3200, 0.09, hump(0.3)); bell(q.from + 0.45, 659.3, 0.05, 3); }
     if (q.kind === "screen") { hiss(q.from, 0.25, 600, 4500, 0.09, hump(0.25)); for (let k = 0; k < (d.screen?.lines.length ?? 0); k++) bell(q.from + 0.32 + k * 0.35, k ? 988 : 1318.5, 0.05, 14); }
     if (q.kind === "hug") { step(0.1, 1.9); hiss(q.from + 2.02, 0.35, 150, 1500, 0.1, hump(0.35)); }
