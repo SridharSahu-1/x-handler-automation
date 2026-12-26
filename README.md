@@ -92,14 +92,22 @@ daily plan's reels and when nothing is picked. "Regenerate" keeps the style.
 | ✨ Classic (default) | flat motion graphics, with real photos in explainers (`lib/video/classic/`) | Vercel | about 5 min |
 | 🧸 3D sets | round 3D characters on 3D sets (`lib/video/render.ts`) | Vercel | about 5 min |
 | 🎬 3D actors | two of the seven 3D characters act a skit (`tools/film/cast/`) | Modal | about 15 min |
+| 👾 Pixel story | a little pixel-art film with eleven characters and seven places (`lib/video/pixel/`) | Vercel | about 5 min |
 
-`/story` always uses the 3D actors. If they can't be filmed (no token, budget used up, a failure), the reel is made as 3D sets and the
+`/story` asks too: Pixel story or 3D actors, and the next part keeps the look of the one before. If the 3D actors can't be filmed (no token, budget used up, a failure), the reel is made as 3D sets and the
 Telegram card says so.
+
+### Pixel stories
+
+Two of Mummy, Dadi, Simran, Riya, Naina, Aarav, Kabir, Dev, Boss, Papa and Bhaiya play a short story in a kitchen, living room, bedroom,
+office, street, chai stall or at the front door. A model directs every line (place, act, feeling, the listener's reaction, the ending;
+`direct.ts`), `board.ts` turns that into shots, and `render.ts` draws them in code. It is free: no Modal, no AI video, and no credit line.
+If no model answers, a simple built-in plan is used. If the story can't be drawn, it is made as 3D sets and the Telegram card says so.
 
 ### Story reels (trial)
 
 `/story [topic]` makes part 1 of a story in 3 parts; `/story` on its own makes the next part of the latest one you kept.
-It is acted by our own 3D cast (Mummy, Riya, Naina, Simran, Aarav, Kabir, Dev), one woman and one man per story. A model
+With the 3D actors, it is acted by our own cast (Mummy, Riya, Naina, Simran, Aarav, Kabir, Dev), one woman and one man per story. A model
 directs every line (gesture, face, the listener's reaction, what's on the phone; `lib/video/direction.ts`), then Modal's
 cloud machines film it (`lib/video/studio.ts` → `tools/film/cast/service.py`) while the workflow checks back every 30
 seconds. Before drawing, the film is checked for hands and phones going through things, and gestures that touch are

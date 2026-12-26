@@ -1,4 +1,5 @@
 import type { Look } from "../formats";
+import type { Direction } from "../video/pixel/board";
 import {
   pgTable,
   primaryKey,
@@ -29,6 +30,8 @@ export type Variant = {
   voice?: { url: string; rate: number; lengths: number[]; /** The lines as the voice read them. */ said?: string[] } | null;
   /** Stories: the 3D film, still without words or music. Null once tried without luck. */
   film?: { videoUrl: string; voiceUrl: string; lines: [number, number][]; views: [number, string, "mummy" | "son" | null][]; frames: number; cost: number; knock: number | null } | null;
+  /** Pixel stories: who plays it, where, and what everyone does. Null when it is told another way. */
+  pixel?: Direction | null;
   /** Stories: the AI clip for each scene, in order; null where our own animation steps in. */
   shots?: (string | null)[];
   /** True once the opening and ending have been through the script doctor. */

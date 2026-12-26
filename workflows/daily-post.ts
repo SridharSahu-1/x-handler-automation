@@ -11,6 +11,7 @@ import {
   reviewVariantStep,
   polishDraftStep,
   voiceDraftStep,
+  directDraftStep,
   shootFilmStep,
   collectFilmStep,
   countShotsStep,
@@ -92,6 +93,7 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
     for (let i = 0; i < count; i++) await reviewVariantStep(draftId, i);
     await polishDraftStep(draftId);
     await voiceDraftStep(draftId);
+    await directDraftStep(draftId);
     await shoot(draftId);
     await film(draftId);
     return await finishDraftStep(draftId);

@@ -1,0 +1,279 @@
+import type { ReelSpec } from "../../db/schema";
+import { spokenLines } from "../script";
+import { layout, type Block } from "../type";
+import { envelope, type Voice } from "../voice";
+import { bigPhone, blend, LEAD, play, type Act, type Feel, type Stage } from "./acts";
+import { back, box, cl, dust, el, ez, FPS, H, HEART, kit, mix, n1, scatter, W, type Kit } from "./art";
+import { person, type Who } from "./cast";
+import { bust, walker, type Face } from "./people";
+import { placeOf, type PlaceName } from "./places";
+
+// The storyboard: which picture is up at every moment, who is in it, and where the camera is.
+
+export type Mood = "warm" | "funny" | "tense";
+export type Closing = "hug" | "laugh" | "leave" | "stare";
+export type PixelBeat = { who: 0 | 1; act: Act; feel: Feel; /** The listener's face. */ react: Feel; /** Where in the line the stressed word falls, 0-1. */ hit: number; place: PlaceName; /** "Next day", over the first moment of it. */ card?: string };
+export type Direction = {
+  cast: [Who, Who]; /** They talk on the phone, each in their own place. */ apart: boolean; night: boolean; mood: Mood;
+  /** The first speaker walks in. */ walkIn: boolean; closing: Closing;
+  /** What a phone in the story shows. */ screen: { app: string; lines: string[] } | null;
+  beats: PixelBeat[];
+};
+type Kind = "arrive" | "two" | "close" | "split" | "screen" | "react" | Closing;
+export type Shot = { kind: Kind; from: number; to: number; /** The line being said, or the last one. */ line: number; who: 0 | 1; place: PlaceName; cut?: boolean };
+export type Plan = { shots: Shot[]; /** When each line is said. */ lines: [number, number][]; seconds: number };
+
+const HOLD: Record<Closing, number> = { hug: 3.6, laugh: 1.9, leave: 2.7, stare: 1.5 };
+const other = (w: 0 | 1): 0 | 1 => (w ? 0 : 1);
+
+/** Lays the story out in time. `lengths` are the recorded lines in seconds; without them, time to read. */
+export function planShots(spec: ReelSpec, d: Direction, lengths?: number[]): Plan {
+  const said = spokenLines(spec), len = said.map((l, i) => lengths?.[i] ?? Math.max(1.1, 0.5 + l.text.split(/\s+/).length * 0.33));
+  const shots: Shot[] = [], lines: Plan["lines"] = [];
+  let t = 0, shown = false, seen = ""; // the place we last saw both of them in
+  const add = (s: Shot) => { if (s.to - s.from > 0.05) shots.push(s); };
+  d.beats.forEach((b, i) => {
+    const prev = d.beats[i - 1], last = i === d.beats.length - 1, moved = !d.apart && (!prev || prev.place !== b.place), cut = !!prev && moved;
+    // A breath before the last line is what makes it land.
+    const lead = Math.max(b.card ? 1.15 : moved && i ? 0.7 : last ? 0.6 : 0.3, LEAD[b.act] ?? 0), base = { line: i, who: b.who, place: b.place };
+    let from = t, say = t + lead;
+    if (!i && d.walkIn && !d.apart) {
+      say = Math.max(0.5, (LEAD[b.act] ?? 0) + 0.2);
+      add({ ...base, kind: "arrive", from, to: 1.45 });
+      from = 1.45;
+      if (b.act === "sip" || b.act === "phone") say = from + (LEAD[b.act] ?? 0);
+    }
+    const end = say + len[i], out = end + (last ? 0.35 : 0.3);
+    const wide: Kind = d.apart ? "split" : "two";
+    const insert = !shown && !!d.screen && (b.act === "show-phone" || b.act === "phone");
+    if (insert && b.act === "show-phone") {
+      shown = true;
+      const at = Math.max(from + 0.9, say + Math.min(b.hit * len[i] + 0.35, len[i] - 0.5));
+      add({ ...base, kind: moved || !i ? wide : "close", from, to: at, cut });
+      add({ ...base, kind: "screen", from: at, to: Math.max(out, at + 1.5) });
+      lines.push([say, end]);
+      t = Math.max(out, at + 1.5);
+      return;
+    }
+    if (insert) {
+      // Reading it to themselves: we look over their shoulder first.
+      shown = true;
+      add({ ...base, kind: "close", from, to: from + 0.75, cut });
+      add({ ...base, kind: "screen", from: from + 0.75, to: from + 2.25 });
+      say = Math.max(say, from + 2.6);
+      add({ ...base, kind: "close", from: from + 2.25, to: say + len[i] + 0.3 });
+      lines.push([say, say + len[i]]);
+      t = say + len[i] + 0.3;
+      return;
+    }
+    if (moved && i && len[i] > 1.7 && !(b.act in LEAD)) {
+      // A new place: see where we are, then who is talking.
+      const at = say + Math.min(0.7, len[i] * 0.4);
+      add({ ...base, kind: wide, from, to: at, cut });
+      seen = b.place;
+      add({ ...base, kind: "close", from: at, to: out });
+    } else {
+      const both = (i ? moved || (!last && (i % 3 === 0 || (!d.apart && seen !== b.place))) : !d.walkIn || d.apart) && b.act !== "sip" && b.act !== "type";
+      if (both || (!i && d.walkIn)) seen = b.place;
+      add({ ...base, kind: both ? wide : "close", from, to: out, cut });
+    }
+    lines.push([say, end]);
+    t = out;
+  });
+  const n = d.beats.length - 1, z = d.beats[n], end = { line: n, place: z.place };
+  add({ ...end, kind: "react", who: other(z.who), place: d.apart ? placeFor(d, other(z.who)) : z.place, from: t, to: t + 1.05 });
+  t += 1.05;
+  const closing: Closing = d.apart && d.closing !== "hug" ? "stare" : d.closing;
+  // Two people on the phone who end in a hug had to travel for it.
+  add({ ...end, kind: closing, who: z.who, place: closing === "hug" && d.apart ? "door" : z.place, from: t, to: t + HOLD[closing] + (closing === "hug" && d.apart ? 0.6 : 0), ...(closing === "hug" && d.apart ? { cut: true } : {}) });
+  return { shots, lines, seconds: shots.at(-1)!.to };
+}
+/** Where someone is while the two are apart. */
+const placeFor = (d: Direction, w: 0 | 1) => d.beats.find((b) => b.who === w)?.place ?? d.beats[0].place;
+
+export type Back = { place: PlaceName; night: boolean; soft: boolean; wide: boolean; /** Part of the picture, in story pixels. */ x0: number; x1: number; /** Its own camera: the room moves less than the people. */ z: number; cx: number; cy: number };
+export type Film = Plan & { frames: number; draw(frame: number, lag: Kit["lag"]): { backs: Back[]; svg: string }; shotAt(t: number): number };
+
+const words = (b: Block, x: number, y: number, fill: string) => b.words.map((w) => `<path transform="translate(${n1(x + w.x)} ${n1(y + w.y)}) scale(${n1(b.size) / 100})" d="${w.glyphs.d}" fill="${fill}"/>`).join("");
+/** The lines of a laid out text, as boxes to put behind them. */
+const rows = (b: Block) => [...new Set(b.words.map((w) => w.y))].map((y) => { const r = b.words.filter((w) => w.y === y); return { y, x0: Math.min(...r.map((w) => w.x)), x1: Math.max(...r.map((w) => w.x + w.w)) }; });
+function tag(K: Kit, b: Block, y: number, bg: string, fg: string, age: number, pad = 34) {
+  rows(b).forEach((r, i) => {
+    const u = cl((age - i * 0.07) / 0.2);
+    if (u <= 0) return;
+    const h = b.size * 1.5, dy = i * b.size * 0.42, top = y + dy + r.y - b.size * 1.08, w = r.x1 - r.x0 + pad * 2;
+    K.g(`translate(540 ${n1(top + h / 2)}) scale(${Math.max(0.05, back(u)).toFixed(3)}) translate(-540 ${n1(-top - h / 2)})`, () => {
+      K.p(box(540 - w / 2, top + 11, w, h, 14), "#1d1420", { flat: true, op: 0.35 }); K.p(box(540 - w / 2, top, w, h, 14), bg, { w: 7 }); K.p(box(550 - w / 2, top + 8, w - 20, 9, 4), "#ffffff", { flat: true, op: 0.2 });
+      K.raw(words({ ...b, words: b.words.filter((q) => q.y === r.y) }, 540, y + dy, fg));
+    });
+  });
+}
+
+export async function makeFilm(spec: ReelSpec, d: Direction, voice: Voice | null, opts: { seed: number }): Promise<Film> {
+  const said = spokenLines(spec), plan = planShots(spec, d, voice?.lines.map((l) => l.length / voice.rate)), { shots, lines, seconds } = plan;
+  const env = voice?.lines.map((l) => envelope(l, voice.rate, 1 / 12)), P = d.cast.map(person);
+  const captions = await Promise.all(said.map((l) => layout(l.text, { width: 860, lines: 2, max: 66, min: 46 })));
+  const cards = await Promise.all(d.beats.map((b) => (b.card ? layout(b.card, { width: 700, lines: 1, max: 78, min: 40 }) : null)));
+  const part = spec.part ? await Promise.all([`Part ${spec.part.n}`, spec.part.n < spec.part.of ? `Part ${spec.part.n + 1} next` : "The end"].map((x) => layout(x, { width: 600, lines: 1, max: 44, min: 30 }))) : null;
+  const screen = d.screen && { app: await layout(d.screen.app, { width: 360, lines: 1, max: 42, min: 24 }), lines: await Promise.all(d.screen.lines.map((x, i) => layout(x, { width: 400, lines: 3, max: i ? 48 : 64, min: 30 }))) };
+
+  const blink = (t: number) => { const q = t % 2.9; return q < 0.07 ? 0.4 : q < 0.16 ? 0 : q < 0.22 ? 0.5 : 1; };
+  /** What this person felt before line i. */
+  const before = (i: number, w: 0 | 1): Feel | undefined => { const b = d.beats[i - 1]; return b && (b.who === w ? b.feel : b.react); };
+  /** Mouth, brows and head follow the voice. */
+  const talk = (e: Face, i: number, t: number) => {
+    const k = (t - lines[i][0]) * 12, n = Math.floor(k);
+    if (k < 0 || t > lines[i][1] + 0.08) return;
+    const v = env?.[i], x = v ? mix(v[n] ?? 0, v[n + 1] ?? 0, k - n) : 0.25 + 0.6 * Math.abs(Math.sin(k * 1.35) * Math.cos(k * 0.52));
+    e.op = cl(x * 0.95); e.wob = 0;
+    e.rd = e.op > 0.13 ? cl(0.5 * Math.max(0, Math.sin(n * 2.4))) : 0;
+    e.nod = (e.nod ?? 0) + x * 0.2; e.bi = (e.bi ?? 0) + x * 0.12; e.bo = (e.bo ?? 0) + x * 0.12; e.tilt = (e.tilt ?? 0) + Math.sin(k * 0.55) * 1.6 * Math.min(1, x * 2);
+  };
+  const alive = (e: Face, t: number, w: number) => { if ((e.lid ?? 1) > 0.3) e.lid = (e.lid ?? 1) * blink(t + w * 1.3); e.br = (e.br ?? 0) + Math.sin(t * 2.6 + w) * 5; e.sway = Math.sin(t * 1.9 + w); };
+
+  /** Someone from the chest up, doing what line i asks of them. */
+  function actor(K: Kit, w: 0 | 1, i: number, t: number, x: number, y: number, s: number, shared: boolean, done = false) {
+    const b = d.beats[i], [start, end] = lines[i], len = end - start, hit = b.hit * len, f = w ? -1 : 1, u = t - start, me = b.who === w;
+    // The speaker's feeling arrives with the word, the listener's just after it.
+    const e = blend(before(i, w), me ? b.feel : b.react, done ? 1 : me ? ez((u - Math.min(0, hit - 0.5)) / 0.35) : ez((u - hit - 0.12) / 0.35));
+    const look = me ? Math.sin(u * 0.9 + i) > 0.55 ? 0.1 : 0.45 : 0.55;
+    e.turn = (e.turn ?? 0) + f * (shared ? 0.42 : 0.24); e.px = (e.px ?? 0) + f * look;
+    let table: ((K: Kit, y: number) => void) | undefined, hands: Pick<ReturnType<typeof play>, "L" | "R">;
+    const g: Stage = { P: P[w], x, y, s, f, u, len, hit, t, shared };
+    if (me && !done) {
+      const a = play(K, b.act, g);
+      const { lid, op, rd, puff, sm, px, py, wob, ...add } = a.face;
+      for (const [q, v] of Object.entries(add) as [keyof Face, number][]) e[q] = (e[q] ?? 0) + v;
+      if (lid !== undefined) e.lid = Math.min(e.lid ?? 1, lid);
+      if (py !== undefined) e.py = py; if (px !== undefined) e.px = (px || e.px) ?? 0; if (op !== undefined) e.op = op; if (rd !== undefined) e.rd = rd; if (puff !== undefined) e.puff = puff; if (sm !== undefined) e.sm = sm; if (wob !== undefined) e.wob = wob;
+      hands = a; table = a.table;
+      if (a.glow) K.glow(x, y + 120 * s, 420 * s, "#a9d4ff", 0.2);
+    } else {
+      const sw = Math.sin(t * 1.7 + w) * 8, rest = (q: number) => ({ x: x + q * 342 * s, y: y + 1105 * s + sw, pose: "fist" as const });
+      const cup = d.beats[i - 1]; // whoever just had their chai still holds it
+      hands = cup?.act === "sip" && cup.who === w && cup.place === b.place ? play(K, "sip", { ...g, u: 3 + Math.max(0, u), len: 99, hit: 0 }) : d.apart ? play(K, "call", { ...g, u: 2, len: 9 }) : { L: rest(-1), R: rest(1) };
+      // A nod or a small start when it lands.
+      const j = u - hit - 0.12; if (j > 0 && j < 0.5 && !done) e.br = (e.br ?? 0) - Math.sin((j / 0.5) * 3.14) * (/shock|panic|ohno/.test(b.react) ? 26 : 9);
+    }
+    const shaking = e.shrug !== undefined && (me ? b.feel : b.react) === "laugh";
+    if (me && !done) talk(e, i, t);
+    if (shaking && (e.op ?? 0) < 0.2) { e.op = 0.45 + 0.3 * Math.abs(Math.sin(t * 15)); e.br = (e.br ?? 0) + Math.sin(t * 30) * 6; }
+    alive(e, t, w);
+    bust(K, P[w], x, y, s, { ...e, ...hands });
+    return table;
+  }
+
+  /** The two of them in full, for walking in, hugging and walking off. */
+  function full(K: Kit, s: Shot, t: number) {
+    const u = t - s.from, i = s.line, b = d.beats[i], floor = 1640, size = 1.08, SPEED = 4 * 96 * size;
+    const shade = (x: number) => K.p(el(x + 12, floor + 6, 150, 20), "#2a1a24", { flat: true, op: 0.32 });
+    const face = (w: 0 | 1, feel: Feel, turn: number): Face => { const e = blend(undefined, feel, 1); e.turn = turn; e.px = turn * 0.8; if (feel === "laugh") e.op = 0.45 + 0.3 * Math.abs(Math.sin(t * 15 + w)); if (b.who === w && s.kind === "arrive") talk(e, i, t); alive(e, t, w); delete e.br; return e; };
+    if (s.kind === "arrive") {
+      const w = b.who, f = w ? -1 : 1, X = w ? 770 : 310, x = X - f * SPEED * Math.max(0, 1.05 - u), go = 1 - ez((u - 0.88) / 0.22), o = other(w), ox = w ? 300 : 780;
+      shade(x); shade(ox);
+      walker(K, P[o], ox, floor, size, { ...face(o, u > 0.5 ? "joy" : "bored", -f * (u > 0.45 ? 0.55 : -0.3)), face: -f as 1 | -1 });
+      walker(K, P[w], x, floor, size, { ...face(w, b.feel, f * 0.65), face: f, go, gait: (f * (x - X)) / SPEED + 0.25, bag: P[w].name === "Aarav" || P[w].name === "Riya" });
+    } else if (s.kind === "leave") {
+      const w = s.who, f = w ? 1 : -1, X = w ? 760 : 320, v = Math.max(0, u - 0.45), x = X + f * SPEED * v * Math.min(1, v / 0.5 + 0.3), o = other(w), ox = w ? 300 : 780;
+      shade(x); shade(ox);
+      const look = u > 1.5 ? 0 : 0.6 * f;
+      walker(K, P[o], ox, floor, size, { ...face(o, b.react, look), face: f as 1 | -1, ...(u > 1.6 ? { near: { x: ox + f * (215 + Math.sin(t * 9) * 16), y: floor - 560 * size, pose: "open" as const, a: f * (14 + Math.sin(t * 9) * 16), bend: -f, k: ez((u - 1.6) / 0.3) } } : {}) });
+      walker(K, P[w], x, floor, size, { ...face(w, b.feel, 0.65 * (u < 0.35 ? -f : f)), face: (u < 0.35 ? -f : f) as 1 | -1, go: ez((u - 0.4) / 0.25), gait: (f * (x - X)) / SPEED + 0.25 });
+    } else hug(K, u, t, s.place === "door" && d.apart);
+  }
+
+  /** One comes running, the other opens their arms, and they hold on. */
+  function hug(K: Kit, u: number, t: number, bag: boolean) {
+    const Y = 1590, z = 1.2, A = P[0], B = P[1], XE = 520, v = 710 / 1.8, x = u < 1.5 ? -190 + v * u : u < 2.1 ? -190 + v * (1.5 + (u - 1.5) - (u - 1.5) ** 2 / 1.2) : XE, on = u - 2.05;
+    const gait = 0.25 + (x - XE) / (4 * 96 * 1.104), go = 1 - ez((u - 1.8) / 0.3), g = ez(on / 0.35), sway = on > 0.3 ? Math.sin(on * 2.6) * 7 : 0, open = ez((u - 0.75) / 0.6), mx = mix(880, 820, open) - 90 * ez((u - 1.75) / 0.45), wrap = ez((u - 1.6) / 0.5), ms = 1.03, hold = ez((u - 1.45) / 0.35);
+    const held = ez(on / 0.3), mu: Face = { turn: -0.75, sm: mix(0.4, 1, open), lid: mix(mix(1, 1.2, open), 0, held), low: held, px: -0.6, bi: mix(0.3, 0.9, open), bo: mix(0.3, 0.6, open), op: open * (1 - ez((u - 1.4) / 0.4)) * 0.5, tilt: -9 * held, nod: 0.1 * held, tear: 0.4 * open, blush: mix(0.3, 1, held) };
+    const bo: Face = { turn: 0.75, sm: mix(0.8, 1, held), lid: mix(1.1, 0, held), low: 0.1, px: 0.6, bi: mix(0.6, 1, held), bo: mix(0.4, -0.1, held), op: 0.2 * (1 - held), tilt: mix(4, 12, held), nod: 0.25 * held, tear: 0.4 * held, blush: mix(0.4, 1, held) };
+    K.g(`rotate(${n1(sway * 0.25)} 720 ${Y})`, () => {
+      const reach = { x: mix(mx - 60, mx - 292, open), y: mix(Y - 300 * ms, Y - 548 * ms, open) + Math.sin(u * 9) * 8, pose: "flat" as const, a: -64, flip: -1, bend: -1 };
+      K.p(el(x + 10, Y + 22, 150, 20), "#3a1a1c", { flat: true, op: 0.35 }); K.p(el(mx + 20, Y + 20, 170, 20), "#3a1a1c", { flat: true, op: 0.35 });
+      walker(K, B, mx, Y, ms, { ...mu, face: -1, lean: g * 0.3, hx: mix(10, -52, g), far: wrap > 0.6 ? { x: x - 20, y: Y - 420 * ms, pose: "flat", bend: -1 } : open > 0.05 ? { ...reach, y: reach.y - 46, x: reach.x + 34 } : null, noNear: true });
+      walker(K, A, x, Y, z * 0.92, { ...bo, face: 1, gait, go, bag, lean: on < 0 ? 0.25 : 0.35, hx: mix(12, -40, g), hy: mix(0, 26, g), far: hold > 0.3 ? { x: mx + 10, y: Y - 440 * ms, pose: "flat", bend: 1 } : null, near: hold > 0.02 ? { x: mix(x + 60, mx + 58, hold), y: Y - mix(330, 392, hold), pose: "flat", a: mix(120, 82, hold), flip: -1, bend: 1 } : null });
+      walker(K, B, mx, Y, ms, { face: -1, armOnly: true, lean: g * 0.3, near: wrap > 0 ? { x: mix(mx - 292, x - 66, wrap), y: mix(Y - 548 * ms, Y - 482 * ms + Math.max(0, Math.sin(on * 7)) * 20 * (on > 0.6 ? 1 : 0), wrap), pose: "flat", a: -84, flip: -1, bend: -1 } : open > 0.05 ? reach : null });
+    });
+    if (on > 0.35) for (let i = 0; i < 6; i++) { const q = ((on - 0.35) * 0.45 + i / 6) % 1; if (on * 0.45 > i / 9) K.g(`translate(${n1(640 + Math.sin(i * 2.3 + t) * 230)} ${n1(740 - q * 300)}) scale(${n1((0.5 + 0.4 * Math.sin(q * 3.14)) * 10) / 10})`, () => K.p(HEART, "#d9534f", { w: 8 })); }
+  }
+
+  const chat = (K: Kit, u: number) => {
+    if (!screen) return;
+    K.p(box(274, 548, 532, 150), "#1f6f5c", { flat: true }); K.p(el(344, 640, 34), "#f2b632", { w: 5 }); K.raw(words(screen.app, 570, 610, "#fff"));
+    let y = 740;
+    screen.lines.forEach((b, i) => {
+      const k = back((u - 0.3 - i * 0.35) / 0.2), h = b.height + 56, mine = i % 2 === 1, x = mine ? 330 : 296;
+      if (u > 0.3 + i * 0.35) K.g(`translate(540 ${n1(y + h / 2)}) scale(${Math.max(0.05, k).toFixed(3)}) translate(-540 ${n1(-y - h / 2)})`, () => { K.p(box(x, y, 456, h, 22), mine ? "#d5f5c8" : "#fff", { w: 5 }); K.raw(words(b, x + 228, y + 28, i ? "#2b2226" : "#b3202f")); });
+      y += h + 30;
+    });
+  };
+
+  const shotAt = (t: number) => Math.max(0, shots.findLastIndex((s) => s.from <= t + 1e-6));
+  function draw(frame: number, lag: Kit["lag"]) {
+    const t = frame / FPS, n = shotAt(t), s = shots[n], u = t - s.from, L = s.to - s.from, k = cl(u / L), i = s.line, b = d.beats[i], K = kit(t, lag), pick = scatter(opts.seed * 31 + n * 7 + 3), r = pick();
+    const wide = s.kind === "arrive" || s.kind === "leave" || s.kind === "hug", soft = s.kind === "close" || s.kind === "react" || s.kind === "screen" || s.kind === "stare" && d.apart, p = placeOf(s.place);
+    K.rim = p.rim;
+    // Close shots push in, or ease out now and then; a strong word gets a quick punch of the camera.
+    const hitAt = lines[i][0] + b.hit * (lines[i][1] - lines[i][0]), strong = /shock|angry|panic|ohno/.test(b.feel) || b.act === "chop" || b.act === "accuse", punch = s.kind === "close" && strong ? 0.07 * back((t - hitAt) / 0.16) * (t > hitAt ? 1 : 0) : 0;
+    const f = s.who ? -1 : 1, push: [number, number] = r < 0.7 ? [1.06, 1.17] : [1.17, 1.07];
+    const z = s.kind === "arrive" ? mix(1.02, 1.1, ez(k)) : s.kind === "hug" ? mix(1, 1.19, ez((u - 1.5) / 2.2)) : s.kind === "leave" ? mix(1.12, 1, k) : s.kind === "two" ? mix(1.02, 1.08, k) : s.kind === "laugh" ? mix(1.04, 1.12, k) : s.kind === "split" ? 1 : s.kind === "screen" ? mix(1, 1.05, k) : s.kind === "stare" ? mix(1.05, 1.3, ez(k)) : s.kind === "react" ? mix(1.12, 1.25, k) : mix(push[0], push[1], k) + punch;
+    const quake = s.kind === "close" && b.feel === "shock" && t > hitAt && t < hitAt + 0.35 ? Math.sin(t * 90) * 7 : 0;
+    const cx = s.kind === "hug" ? mix(540, 606, ez((u - 1.5) / 2.2)) : s.kind === "close" || s.kind === "react" ? 540 + Math.sin(t * 0.7 + n) * 6 : 540, cy = (wide ? mix(960, s.kind === "hug" ? 905 : 1010, k) : s.kind === "two" || s.kind === "split" ? 960 : 890) + quake;
+    const depth = wide ? 0.85 : 0.5, bz = 1 + (Math.max(z, 1.02) - 1) * depth, seen = (w: 0 | 1) => (d.apart ? placeFor(d, w) : s.place);
+    const cam = (Z: number, X: number, Y: number) => `translate(540 960) scale(${Z.toFixed(4)}) translate(${n1(-X)} ${n1(-Y)})`;
+    const bg = { night: d.night, soft, wide, z: bz, cx: mix(540, cx, depth), cy: mix(960, cy, depth) };
+    let backs: Back[] = [{ ...bg, place: s.place, x0: 0, x1: W }];
+    if (s.kind === "split") backs = ([0, 1] as const).map((w) => ({ ...bg, soft: true, place: seen(w), x0: w ? 540 : 0, x1: w ? W : 540 }));
+    if (s.kind !== "split" && !soft) K.g(cam(bz, bg.cx, bg.cy), () => p.live?.(K, t, d.night));
+
+    K.g(cam(z, cx, cy), () => {
+      if (wide) return full(K, s, t);
+      if (s.kind === "screen") return bigPhone(K, P[s.who], u, chat);
+      if (s.kind === "split") {
+        for (const w of [other(b.who), b.who] as const) K.clip(box(w ? 540 : 0, 0, 540, H), () => { K.rim = placeOf(seen(w)).rim; actor(K, w, i, t, w ? 812 : 268, 880, 0.58, true); K.g(`translate(${w ? 270 : -270} 0)`, () => placeOf(seen(w)).front(K, 1500, t)); });
+        return K.p(box(530, -20, 20, H + 40), "#f6ead2", { w: 8 });
+      }
+      if (s.kind === "two" || s.kind === "laugh") {
+        const done = s.kind === "laugh";
+        if (done) {
+          for (const w of [0, 1] as const) { const e = blend(w === b.who ? b.feel : b.react, "laugh", ez(u / 0.3)); e.turn = (w ? -1 : 1) * 0.35; e.px = w ? -0.5 : 0.5; e.op = 0.45 + 0.35 * Math.abs(Math.sin(t * 14 + w)); e.shrug = 0.25 + 0.12 * Math.sin(t * 28 + w); e.tilt = (w ? -1 : 1) * (4 + 4 * Math.sin(t * 5 + w)); e.nod = -0.25 + 0.2 * Math.sin(t * 5 + w); alive(e, t, w); const x = w ? 808 : 272, q = ez((u - 0.2) / 0.3), side = w ? 1 : -1; const belly = { x: mix(x + side * 212, x + side * 40, q), y: mix(1515, 1240, q) + Math.sin(t * 14) * 5, pose: "flat" as const, a: side * mix(180, 290, q), flip: -side, free: 85 }, rest = { x: x - side * 212, y: 1515, pose: "fist" as const }; bust(K, P[w], x, 830, 0.62, { ...e, ...(w ? { L: rest, R: belly } : { L: belly, R: rest }) }); }
+        } else { const o = other(b.who); actor(K, o, i, t, o ? 808 : 272, 830, 0.62, true); const table = actor(K, b.who, i, t, b.who ? 808 : 272, 830, 0.62, true); p.front(K, 1480, t); table?.(K, 1480); return; }
+        return p.front(K, 1480, t);
+      }
+      // One person, close.
+      const x = 540 - f * 26, y = 850;
+      if (s.kind === "react" || s.kind === "stare") {
+        const w = s.kind === "react" ? s.who : d.beats[i].who, e = blend(w === b.who ? b.feel : b.react, w === b.who ? b.feel : b.react, 1);
+        if (s.kind === "stare") { e.turn = 0; e.px = 0; e.py = 0; e.lid = u > 0.75 && u < 0.87 ? 0 : Math.min(1, e.lid ?? 1); e.br = Math.sin(t * 2.6) * 5; }
+        else { e.turn = (e.turn ?? 0) + f * 0.24 * (u < 0.55 ? 1 : 0.1); e.px = u < 0.5 ? f * 0.5 : 0; if (b.react === "laugh") { e.op = 0.45 + 0.3 * Math.abs(Math.sin(t * 15)); e.br = Math.sin(t * 30) * 6; } alive(e, t, w); }
+        const rest = (q: number) => ({ x: 540 + q * 262, y: 1690, pose: "fist" as const });
+        const held = d.apart ? play(K, "call", { P: P[w], x: 540, y, s: 0.76, f: w ? -1 : 1, u: 2, len: 9, hit: 1, t, shared: false }) : { L: rest(-1), R: rest(1) };
+        bust(K, P[w], 540, y, 0.76, { ...e, L: held.L, R: held.R });
+        return p.front(K, 1610, t);
+      }
+      const table = actor(K, b.who, i, t, x, y, 0.76, false);
+      p.front(K, 1610, t); table?.(K, 1610);
+    });
+    if (s.kind !== "screen") dust(K, t);
+
+    // Words. A line's caption stays with it across cuts.
+    const now = lines.findLastIndex(([a]) => t >= a - 0.05);
+    if (now >= 0 && now === i && !wide || (now >= 0 && s.kind === "arrive")) {
+      const [bg_, fg] = P[d.beats[now].who].tag;
+      if (t < lines[now][1] + 0.35) tag(K, captions[now], 262, bg_, fg, t - lines[now][0] + 0.05);
+    }
+    const first = shots.findIndex((q) => q.line === i), card = cards[i];
+    if (card && n === first && t < Math.max(lines[i][0], s.from + 0.7)) tag(K, card, 270, "#1d1420", "#ffe9bd", u + 0.05, 60);
+    if (part && t < 2.6) tag(K, part[0], 150, "#1d1420", "#ffe9bd", 1, 26);
+    if (part && (s.kind === "hug" || s.kind === "laugh" || s.kind === "leave" || s.kind === "stare")) tag(K, part[1], 300, "#1d1420", "#ffe9bd", u - 0.5, 40);
+    // Between places the picture breaks into blocks and comes back.
+    const next = shots[n + 1], wipe = Math.max(s.cut ? 1 - u / 0.28 : 0, next?.cut ? 1 - (s.to - t) / 0.24 : 0, frame < 0 ? 1 : 0);
+    if (wipe > 0) { const q = scatter(11); for (let y = 0; y < H; y += 120) for (let x = 0; x < W; x += 120) if (q() < wipe * 1.05) K.p(box(x, y, 121, 121), "#1d1420", { flat: true }); }
+    // The last moment closes in on them like an old cartoon.
+    const left = seconds - t;
+    if (left < 0.4) { const R = Math.max(0, 1500 * ez(left / 0.4)); K.raw(`<path fill-rule="evenodd" fill="#1d1420" d="M-10 -10H1090V1930H-10Z${el(540, wide ? 1000 : 820, Math.max(1, R))}"/>`); }
+    return { backs, svg: K.svg() };
+  }
+  return { ...plan, frames: Math.round(seconds * FPS), draw, shotAt };
+}

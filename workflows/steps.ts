@@ -5,7 +5,7 @@ import { getSettings } from "@/lib/settings";
 import type { Format } from "@/lib/formats";
 import { getStepMetadata, RetryableError } from "workflow";
 import { start } from "workflow/api";
-import { planTopic, researchDraft, writeDraft, reviewVariant, polishDraft, voiceDraft, shootFilm, collectFilm, countShots, startShot, keepShots, finishDraft, failDraft, type FilmOrder, type TopicPlan } from "@/lib/content/pipeline";
+import { planTopic, researchDraft, writeDraft, reviewVariant, polishDraft, voiceDraft, directDraft, shootFilm, collectFilm, countShots, startShot, keepShots, finishDraft, failDraft, type FilmOrder, type TopicPlan } from "@/lib/content/pipeline";
 import { retryDelay } from "@/lib/llm";
 import { checkClip } from "@/lib/video/agnes";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
@@ -110,6 +110,12 @@ export async function voiceDraftStep(draftId: number) {
   await voiceDraft(draftId);
 }
 voiceDraftStep.maxRetries = 1;
+
+export async function directDraftStep(draftId: number) {
+  "use step";
+  await directDraft(draftId);
+}
+directDraftStep.maxRetries = 1;
 
 export async function shootFilmStep(draftId: number) {
   "use step";

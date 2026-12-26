@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button, inputCls } from "./ui";
 import { setPaused, newDraft } from "@/app/(dashboard)/actions";
-import { CORE_FORMATS, EXTRA_FORMATS, LOOKS, REEL_FORMAT, SERIES_FORMAT } from "@/lib/formats";
+import { CORE_FORMATS, EXTRA_FORMATS, LOOKS, REEL_FORMAT, SERIES_FORMAT, STORY_LOOKS, takes } from "@/lib/formats";
 
 export function PauseToggle({ paused }: { paused: boolean }) {
   const [pending, start] = useTransition();
@@ -20,6 +20,9 @@ export function NewDraftButton({ withTopic = false }: { withTopic?: boolean }) {
   const [topic, setTopic] = useState("");
   const [format, setFormat] = useState("");
   const [look, setLook] = useState("");
+  const story = format === SERIES_FORMAT;
+  // A story can only be made in some of the looks.
+  const picked = story ? (STORY_LOOKS.find((k) => k === look) ?? STORY_LOOKS[0]) : look;
   const [msg, setMsg] = useState("");
   const router = useRouter();
   return (
@@ -33,18 +36,18 @@ export function NewDraftButton({ withTopic = false }: { withTopic?: boolean }) {
           {CORE_FORMATS.map((f) => <option key={f} value={f}>{f}</option>)}
         </optgroup>
       </select>
-      {format === REEL_FORMAT && (
-        <select aria-label="Style" className={`${inputCls} w-40`} value={look} onChange={(e) => setLook(e.target.value)}>
-          <option value="">Usual style</option>
-          {Object.entries(LOOKS).map(([k, l]) => <option key={k} value={k} title={l.about}>{l.name}</option>)}
+      {(format === REEL_FORMAT || story) && (
+        <select aria-label="Style" className={`${inputCls} w-40`} value={picked} onChange={(e) => setLook(e.target.value)}>
+          {!story && <option value="">Usual style</option>}
+          {Object.entries(LOOKS).filter(([k]) => !story || (STORY_LOOKS as readonly string[]).includes(k)).map(([k, l]) => <option key={k} value={k} title={l.about}>{l.name}</option>)}
         </select>
       )}
       <Button
         disabled={pending}
         onClick={() =>
           start(async () => {
-            await newDraft(topic, format || undefined, format === REEL_FORMAT ? look : undefined);
-            setMsg(`Drafting… takes ${format === SERIES_FORMAT || (format === REEL_FORMAT && look === "film") ? "15-30" : format === REEL_FORMAT ? "3-8" : "1-3"} min. It'll show up here and in Telegram.`);
+            await newDraft(topic, format || undefined, format === REEL_FORMAT || story ? picked : undefined);
+            setMsg(`Drafting… takes ${takes(format, picked)} min. It'll show up here and in Telegram.`);
             setTimeout(() => router.refresh(), 60_000);
           })
         }

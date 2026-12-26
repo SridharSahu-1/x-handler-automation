@@ -22,7 +22,7 @@ const verdictSchema = z.object({
 });
 
 /** The script with its best opening and ending, or unchanged when nothing beats what it has. */
-export async function doctorReel(v: Variant, ctx: { sourcesText: string; voice: string; bannedPhrases: string[] }): Promise<ReelSpec> {
+export async function doctorReel(v: Variant, ctx: { sourcesText: string; voice: string; bannedPhrases: string[]; /** Played by characters: the opening is a line in the scene. */ acted?: boolean }): Promise<ReelSpec> {
   const spec = v.asset as ReelSpec;
   const script = reelText(spec);
   const facts = ctx.sourcesText.trim() ? `\nFACTS (the only ones you may use):\n${ctx.sourcesText.slice(0, 5000)}\n` : "";
@@ -35,7 +35,7 @@ export async function doctorReel(v: Variant, ctx: { sourcesText: string; voice: 
 ${facts}
 Write 6 openings and 4 endings for this same video, in the same language mix as the script.
 Openings, one of each kind: (1) the stake for the viewer's own money, time or phone; (2) the most surprising true detail; (3) a question they badly want answered; (4) starting in the middle of a scene; (5) saying the opposite of what everyone assumes, if it's true; (6) your best one, any kind. Said to a friend, never like a headline or an ad. Don't promise anything the video doesn't show.
-Endings: a punchline or a turn that answers the opening, not advice and not a summary. One of them should flow back into the opening when the video loops.${spec.style === "skit" ? `\nThe last line is said by ${spec.endVoice === spec.scenes.at(-1)?.voice ? "whoever spoke last" : "the other character"}.` : ""}`,
+Endings: a punchline or a turn that answers the opening, not advice and not a summary. One of them should flow back into the opening when the video loops.${spec.style === "skit" ? `\nThe last line is said by ${spec.endVoice === spec.scenes.at(-1)?.voice ? "whoever spoke last" : "the other character"}.` : ""}${ctx.acted ? `\nThis is a scene: every opening and ending is something one character says TO THE OTHER, in the story, that makes the next line still make sense. Never to the viewer.` : ""}`,
   });
   const hooks = [{ text: spec.hook, emphasis: spec.hookEmphasis ?? "" }, ...options.hooks.map(clean)];
   const ends = [{ text: spec.end, emphasis: spec.endEmphasis ?? "" }, ...options.ends.map(clean)];

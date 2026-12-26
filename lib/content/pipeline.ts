@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, type Format } from "../settings";
-import { isLight, isReel, PARTS, isCoreFormat, pickExtraFormat, usesHinglish, type ExtraFormat, type Look } from "../formats";
+import { isLight, isReel, PARTS, isCoreFormat, pickExtraFormat, storyLook, usesHinglish, type ExtraFormat, type Look } from "../formats";
 import { recentUnusedTrends, ensureFreshTrends, topStory, cultureNow, isHotSource, DESI_PILLAR, MUST_COVER } from "../trends";
 import { sameStory } from "../trends/stories";
 import type { Role } from "../growth/times";
@@ -210,12 +210,12 @@ async function earlierParts(d: { id: number; topic: string | null; format: strin
 const KEPT = ["pending", "approved", "posted"];
 
 /** The story that still has parts to come, if the latest one does. */
-export async function unfinishedStory(): Promise<{ topic: string; next: number } | null> {
-  const [r] = await db().select({ topic: schema.drafts.topic, variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
+export async function unfinishedStory(): Promise<{ topic: string; next: number; look: Look } | null> {
+  const [r] = await db().select({ topic: schema.drafts.topic, look: schema.drafts.look, variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
     .where(and(eq(schema.drafts.format, "series"), inArray(schema.drafts.status, KEPT))).orderBy(desc(schema.drafts.id)).limit(1);
   const asset = r?.variants[r.chosen]?.asset;
   const part = asset?.kind === "reel" ? asset.part : undefined;
-  return r?.topic && part && part.n < part.of ? { topic: r.topic, next: part.n + 1 } : null;
+  return r?.topic && part && part.n < part.of ? { topic: r.topic, next: part.n + 1, look: storyLook(r.look) } : null;
 }
 
 async function storyNote(d: { id: number; topic: string | null; format: string | null }) {
@@ -227,7 +227,7 @@ async function storyNote(d: { id: number; topic: string | null; format: string |
 async function draftContext(d: { id: number; topic: string | null; look: Look | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
   const s = await getSettings();
   const format = (d.format ?? "take") as Format;
-  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" ? LOOK_NOTES[d.look ?? "sets"] : ""), hinglish: usesHinglish(d.id, format, s.hinglishShare) };
+  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" || d.look === "pixel" ? LOOK_NOTES[d.look ?? "sets"] : ""), acted: d.look === "film" || d.look === "pixel", hinglish: usesHinglish(d.id, format, s.hinglishShare) };
 }
 
 /** Stage 1: opens the draft and gathers its sources. Returns the draft id. */
@@ -241,7 +241,7 @@ export async function researchDraft(plan: TopicPlan, kind: "daily" | "manual" | 
   const personal = plan.format === "build" || (!isLight(plan.format) && !isReel(plan.format) && Math.random() < (await getSettings()).personalShare);
   const [draft] = await db()
     .insert(schema.drafts)
-    .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal, look: plan.format === "series" ? "film" : plan.format === "reel" ? (plan.look ?? (await getSettings()).reelLook) : null })
+    .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal, look: plan.format === "series" ? storyLook(plan.look) : plan.format === "reel" ? (plan.look ?? (await getSettings()).reelLook) : null })
     .returning();
   try {
     // Random thoughts need no research; trends always do, even when their link is an X search page.
@@ -404,6 +404,18 @@ async function recordedVoice(v: Variant) {
   return unpackVoice(new Uint8Array(await res.arrayBuffer()), v.voice.lengths);
 }
 
+/** Stage 5, pixel stories: decides who plays it, where, and what they do on every line. Never fails a draft. */
+export async function directDraft(draftId: number) {
+  const d = await loadDraft(draftId);
+  const best = [...d.variants].sort((a, b) => rank(b) - rank(a))[0];
+  if (d.look !== "pixel" || best?.asset?.kind !== "reel" || best.pixel !== undefined) return;
+  const { directPixels } = await import("../video/pixel/direct");
+  const pixel = await directPixels(best.asset);
+  await log("pixel", pixel ? `draft ${draftId}: ${pixel.cast.join(" and ")}, ${[...new Set(pixel.beats.map((b) => b.place))].join(" → ")}${pixel.apart ? " (on the phone)" : ""}, ends with ${pixel.closing} (${pixel.beats.map((b) => `${b.act}/${b.feel}`).join(", ")})` : `draft ${draftId} not drawn as a pixel story: it has nobody to draw`, pixel ? {} : { level: "warn" });
+  const variants = d.variants.map((v) => (v === best ? { ...v, pixel } : v));
+  await db().update(schema.drafts).set({ variants, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
+}
+
 /** The story whose shots are to be filmed, or null when this draft has none to film. */
 async function toFilm(draftId: number) {
   const d = await loadDraft(draftId);
@@ -482,6 +494,19 @@ export async function collectFilm(draftId: number, order: FilmOrder): Promise<bo
   return true;
 }
 
+/** The pixel story, or null when it couldn't be drawn: the reel is then made as 3D sets. */
+async function pixelReel(v: Variant, spec: ReelSpec, seed: number, voice: Awaited<ReturnType<typeof recordedVoice>>) {
+  if (!v.pixel) return null;
+  try {
+    const { renderPixels } = await import("../video/pixel/render");
+    return await renderPixels(spec, v.pixel, voice, { seed });
+  } catch (e) {
+    await log("pixel", `draft ${seed} not drawn as a pixel story: ${(e instanceof Error ? e.message : String(e)).slice(0, 300)}`, { level: "error" });
+    v.pixel = null;
+    return null;
+  }
+}
+
 /** The look the app had first: flat motion graphics, with real photos in explainers. */
 async function classicReel(spec: ReelSpec, opts: { seed: number; handle?: string; voice: Awaited<ReturnType<typeof recordedVoice>> }) {
   const [{ findPhotos }, { renderReel }] = await Promise.all([import("../video/classic/photos"), import("../video/classic/render")]);
@@ -503,7 +528,7 @@ async function filmedReel(film: NonNullable<Variant["film"]>, spec: ReelSpec, se
 export async function countShots(draftId: number): Promise<number> {
   const { canFilm } = await import("../video/agnes");
   const film = canFilm() && !isMock() ? await toFilm(draftId) : null;
-  return film?.spec.style === "story" ? (await shotsOf(film.best, film.spec)).length : 0;
+  return film?.spec.style === "story" && film.d.look !== "pixel" ? (await shotsOf(film.best, film.spec)).length : 0;
 }
 
 /** Asks for one shot. `busy` means ask again later (with its first frame, so that isn't drawn again), null that this one won't happen. */
@@ -584,7 +609,7 @@ export async function finishDraft(draftId: number) {
         if (v.asset.style === "story") v.asset.part = { n: (await earlierParts(d)).length + 1, of: PARTS };
         const voice = v.film ? null : await recordedVoice(v);
         v.voiceless = !v.film && !voice;
-        const r = v.film ? await filmedReel(v.film, v.asset, draftId) : d.look === "classic" ? await classicReel(v.asset, { seed: draftId, handle: s.xHandle, voice }) : await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, clips: await fetchClips(v) });
+        const r = v.film ? await filmedReel(v.film, v.asset, draftId) : (await pixelReel(v, v.asset, draftId, voice)) ?? (d.look === "classic" ? await classicReel(v.asset, { seed: draftId, handle: s.xHandle, voice }) : await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, clips: await fetchClips(v) }));
         v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
         v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
         await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${v.voiceless ? "music only" : "with voice"}`);
@@ -624,6 +649,7 @@ export async function buildDraft(plan: TopicPlan, kind: "daily" | "manual" | "in
     for (let i = 0; i < count; i++) await reviewVariant(draftId, i);
     await polishDraft(draftId);
     await voiceDraft(draftId);
+    await directDraft(draftId);
     return await finishDraft(draftId);
   } catch (e) {
     await failDraft(draftId, e);

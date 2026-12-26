@@ -105,6 +105,17 @@ describe("telegram bot", () => {
       expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: undefined, format: "reel", look: "sets" }]);
     });
 
+    it("asks a story's style too, and only offers the ones that can tell it", async () => {
+      const calls = await started();
+      const before = calls.length;
+      await bot.handleUpdate(msg("/story udhaar at the chai stall"));
+      expect(calls.length).toBe(before);
+      expect(lastText()).toContain("Pixel story");
+      expect(lastText()).not.toContain("Classic");
+      await tap("look:pixel");
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "udhaar at the chai stall", format: "series", look: "pixel" }]);
+    });
+
     it("forgets the style question when you do something else", async () => {
       const calls = await started();
       const before = calls.length;

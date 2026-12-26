@@ -33,13 +33,19 @@ export type ExtraFormat = (typeof EXTRA_FORMATS)[number];
 export const isFormat = (f: unknown): f is Format => typeof f === "string" && (FORMATS as readonly string[]).includes(f);
 export const isCoreFormat = (f: unknown): f is CoreFormat => typeof f === "string" && (CORE_FORMATS as readonly string[]).includes(f);
 
-/** How a reel looks. All three stay available: you pick one per reel, and settings has the one the daily plan uses. */
+/** How a reel looks. All of them stay available: you pick one per reel, and settings has the one the daily plan uses. */
 export const LOOKS = {
   classic: { name: "✨ Classic", about: "motion graphics and photos, about 5 min" },
   sets: { name: "🧸 3D sets", about: "round 3D characters on 3D sets, about 5 min" },
   film: { name: "🎬 3D actors", about: "Mummy, Aarav, Riya and the others act it out, about 15 min" },
+  pixel: { name: "👾 Pixel story", about: "a little drawn film: Mummy, Simran, Boss and others, about 5 min" },
 } as const;
 export type Look = keyof typeof LOOKS;
+/** The looks a story in 3 parts can have; the first is used when none was picked. */
+export const STORY_LOOKS = ["pixel", "film"] as const satisfies readonly Look[];
+export const storyLook = (x: unknown): Look => (STORY_LOOKS.includes(x as (typeof STORY_LOOKS)[number]) ? (x as Look) : "pixel");
+/** How long a reel takes, for the message that says it has started. */
+export const takes = (format: string | undefined, look?: string): string => (format === SERIES_FORMAT ? (look === "pixel" ? "3-8" : "15-30") : format === REEL_FORMAT ? (look === "film" ? "15-30" : "3-8") : "1-3");
 export const isLook = (x: unknown): x is Look => typeof x === "string" && Object.hasOwn(LOOKS, x);
 
 /** Formats that come out as a video. */

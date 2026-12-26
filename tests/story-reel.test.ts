@@ -77,7 +77,7 @@ describe("parts", () => {
     expect(second).toContain("PART 2 OF 3");
     expect(second).toContain("opening 1");
     expect(second).not.toContain("opening 2");
-    expect(await unfinishedStory()).toEqual({ topic: "another story", next: 2 });
+    expect(await unfinishedStory()).toEqual({ topic: "another story", next: 2, look: "pixel" });
     await add("posted", 2);
     expect(await note()).toContain("PART 3 OF 3");
     await add("posted", 3);
