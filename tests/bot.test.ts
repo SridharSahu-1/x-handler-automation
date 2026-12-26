@@ -44,6 +44,8 @@ const msg = (text: string, chatId = OWNER) => ({
   },
 });
 const lastText = () => String(sent.at(-1)?.payload.text ?? sent.at(-1)?.payload.caption ?? "");
+/** The last message in the chat, after a tap (which is also answered with a toast). */
+const lastReply = () => String(sent.findLast((x) => x.method === "sendMessage")?.payload.text ?? "");
 
 describe("telegram bot", () => {
   beforeAll(async () => {
@@ -74,7 +76,10 @@ describe("telegram bot", () => {
       const before = calls.length;
       await bot.handleUpdate(plain(text));
       expect(calls.length).toBe(before); // which style comes first
-      expect(lastText()).toContain('Which style for "UPI new charges"');
+      expect(lastText()).toContain('Which account for "UPI new charges"');
+      await tap("acc:tech");
+      expect(calls.length).toBe(before);
+      expect(lastReply()).toContain('Which style for "UPI new charges"');
       await tap("look:classic");
       expect(calls.length).toBe(before + 1);
       expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel", look: "classic" }]);
@@ -88,6 +93,7 @@ describe("telegram bot", () => {
       expect(calls.length).toBe(before);
       expect(lastText()).toContain("Send me the topic");
       await bot.handleUpdate(msg("UPI new charges"));
+      await tap("acc:tech");
       await tap("look:film");
       expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "UPI new charges", format: "reel", look: "film" }]);
       await tap("look:film"); // tapped twice
@@ -100,6 +106,7 @@ describe("telegram bot", () => {
       const before = calls.length;
       await bot.handleUpdate(msg("/reel"));
       await tap("go:reel");
+      await tap("acc:tech");
       await tap("look:sets");
       expect(calls.length).toBe(before + 1);
       expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: undefined, format: "reel", look: "sets" }]);
@@ -110,10 +117,30 @@ describe("telegram bot", () => {
       const before = calls.length;
       await bot.handleUpdate(msg("/story udhaar at the chai stall"));
       expect(calls.length).toBe(before);
-      expect(lastText()).toContain("Pixel story");
-      expect(lastText()).not.toContain("Classic");
+      await tap("acc:tech");
+      expect(lastReply()).toContain("Pixel story");
+      expect(lastReply()).not.toContain("Classic");
       await tap("look:pixel");
       expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "udhaar at the chai stall", format: "series", look: "pixel" }]);
+    });
+
+    it("makes a reel for another account, in one of its own styles only", async () => {
+      const calls = await started();
+      const before = calls.length;
+      await bot.handleUpdate(msg("/reel Mummy vs AC"));
+      expect(lastText()).toContain("not connected yet, so preview only");
+      await tap("look:pixel"); // an old button, before the account was picked
+      expect(calls.length).toBe(before);
+      await tap("acc:comedy");
+      expect(lastReply()).toContain("Pixel story");
+      expect(lastReply()).not.toContain("Classic");
+      await tap("look:classic");
+      expect(calls.length).toBe(before);
+      await tap("look:pixel");
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "Mummy vs AC", format: "reel", look: "pixel", brand: "comedy" }]);
+      await bot.handleUpdate(msg("/accounts"));
+      expect(lastText()).toContain("Tech &amp; News");
+      expect(lastText()).toContain("not connected yet");
     });
 
     it("forgets the style question when you do something else", async () => {

@@ -1,6 +1,8 @@
 import { optionalEnv, isDryRun } from "../env";
 import { log } from "../log";
-import { bufferCreatePost, bufferCreateThreadsPost, bufferThreadsChannelId, bufferGetPost, bufferDeletePost, bufferMetrics, tweetIdFromUrl } from "./buffer";
+import { brandName, brandSettings, SERVICES, SERVICE_NAMES, type Brand, type Service, type SideBrand } from "../brands";
+import { getSettings } from "../settings";
+import { bufferPostTo, mainIds, hasBuffer, bufferCreatePost, bufferCreateThreadsPost, bufferThreadsChannelId, bufferGetPost, bufferDeletePost, bufferMetrics, tweetIdFromUrl } from "./buffer";
 import { publicCounts } from "./syndication";
 
 /**
@@ -65,6 +67,61 @@ export async function publish(p: PublishInput): Promise<PublishResult> {
   return { provider, tweetId: null, replyTweetId: null, externalId: null, handoff: true };
 }
 
+/** The networks another account posts to, in order. Instagram only takes videos. */
+export async function sideTargets(brand: SideBrand, video: boolean): Promise<{ service: Service; channelId: string }[]> {
+  const { channels } = brandSettings(await getSettings(), brand);
+  const main = await mainIds();
+  return SERVICES.flatMap((service) => (channels[service] && !main.has(channels[service]!) && (service !== "instagram" || video) ? [{ service, channelId: channels[service]! }] : []));
+}
+
+/** Why a draft for another account can't go out yet; null when it can. */
+export async function notReady(brand: Brand, video: boolean): Promise<string | null> {
+  if (brand === "tech" || isDryRun()) return null;
+  if (hasBuffer(brand) && (await sideTargets(brand, video)).length) return null;
+  return `${brandName(brand)} isn't connected yet, so this can't be posted. Connect it in Dashboard > Accounts first.`;
+}
+
+/**
+ * Posts for another account: only ever to the channels picked for it, never to the main ones. This is the
+ * first network; the rest follow with copySide once the post is recorded.
+ */
+export async function publishSide(brand: SideBrand, p: PublishInput): Promise<PublishResult & { link: string | null; service: Service | null }> {
+  const base = { provider: "buffer" as const, replyTweetId: null, handoff: false };
+  const [first] = await sideTargets(brand, !!p.videoUrl);
+  if (isDryRun()) {
+    await log("publish", `DRY_RUN (${brand}): would post "${p.text.slice(0, 80)}..."`);
+    return { ...base, tweetId: `dry-${Date.now()}`, externalId: null, link: null, service: first?.service ?? null };
+  }
+  if (!first) throw new Error((await notReady(brand, !!p.videoUrl)) ?? "No channel to post to.");
+  let post = await bufferPostTo(brand, first.service, first.channelId, p);
+  await log("publish", `${brand} on ${SERVICE_NAMES[first.service]}: buffer post ${post.id} created (${post.status})`);
+  for (let i = 0; i < 6 && (post.status === "sending" || post.status === "scheduled"); i++) {
+    await wait(5000);
+    post = await bufferGetPost(post.id, false, brand).catch(() => post);
+  }
+  if (post.status === "error") throw new Error(`Buffer failed to publish: ${post.error?.message ?? "unknown error"}`);
+  return { ...base, tweetId: tweetIdFromUrl(post.externalLink), externalId: post.id, link: post.externalLink, service: first.service };
+}
+
+/** Copies another account's post to its remaining networks. Never throws. */
+export async function copySide(brand: SideBrand, p: PublishInput, done: Service | null): Promise<{ service: Service; error?: string }[]> {
+  if (isDryRun()) return [];
+  const out: { service: Service; error?: string }[] = [];
+  for (const { service, channelId } of await sideTargets(brand, !!p.videoUrl).catch(() => [])) {
+    if (service === done) continue;
+    try {
+      const post = await bufferPostTo(brand, service, channelId, p);
+      out.push(post.status === "error" ? { service, error: post.error?.message ?? "Buffer reported an error" } : { service });
+      await log("publish", `${brand} on ${SERVICE_NAMES[service]}: buffer post ${post.id} created (${post.status})`);
+    } catch (e) {
+      const error = e instanceof Error ? e.message : String(e);
+      await log("publish", `${brand} on ${SERVICE_NAMES[service]} failed: ${error}`, { level: "warn" });
+      out.push({ service, error });
+    }
+  }
+  return out;
+}
+
 /**
  * Copies a post (or thread) to Meta Threads through Buffer. Runs after the X post is out and never
  * throws: a Threads problem must not make the X post look failed (that could double-post on X).
@@ -110,10 +167,10 @@ export async function crossPostToInstagram(p: { text: string; videoUrl: string }
 }
 
 /** Fills in the tweet id for a Buffer post that was still sending when we announced it. */
-export async function resolveTweetId(externalId: string): Promise<{ tweetId: string | null; failed?: string }> {
-  const post = await bufferGetPost(externalId);
+export async function resolveTweetId(externalId: string, brand: Brand = "tech"): Promise<{ tweetId: string | null; link?: string | null; failed?: string }> {
+  const post = await bufferGetPost(externalId, false, brand);
   if (post.status === "error") return { tweetId: null, failed: post.error?.message ?? "Buffer reported an error" };
-  return { tweetId: tweetIdFromUrl(post.externalLink) };
+  return { tweetId: tweetIdFromUrl(post.externalLink), link: post.externalLink };
 }
 
 export type PostMetrics = {
@@ -126,7 +183,7 @@ export type PostMetrics = {
  * - buffer: impressions/reposts from Buffer (refreshed ~daily) + live likes/replies from X's public embed data.
  * - manual: live likes/replies from the embed data, once you've sent the post's link.
  */
-export async function fetchMetrics(post: { provider: string; tweetId: string | null; externalId: string | null }, ownReplies = 0, early = false): Promise<PostMetrics | null> {
+export async function fetchMetrics(post: { brand?: Brand; provider: string; tweetId: string | null; externalId: string | null }, ownReplies = 0, early = false): Promise<PostMetrics | null> {
   if (post.tweetId?.startsWith("dry-")) return null;
   if (post.provider === "xapi" && post.tweetId) {
     const { tweetMetrics } = await import("../x/client");
@@ -137,7 +194,7 @@ export async function fetchMetrics(post: { provider: string; tweetId: string | n
   const live = counted ? { ...counted, replies: Math.max(0, counted.replies - ownReplies) } : null;
   // Buffer refreshes about once a day, so early checks only ask it when the live data is missing:
   // at 3 posts a day the free plan's monthly request limit is close.
-  const buffered = post.provider === "buffer" && post.externalId && !(early && live) ? await bufferGetPost(post.externalId, true).catch(() => null) : null;
+  const buffered = post.provider === "buffer" && post.externalId && !(early && live) ? await bufferGetPost(post.externalId, true, post.brand).catch(() => null) : null;
   const fromBuffer = buffered?.metrics?.length ? bufferMetrics(buffered.metrics) : null;
   if (!live && !fromBuffer) return null;
   const base = fromBuffer ?? { impressions: 0, likes: 0, replies: 0, reposts: 0, quotes: 0, bookmarks: 0, profileClicks: 0 };
@@ -150,7 +207,7 @@ export async function fetchMetrics(post: { provider: string; tweetId: string | n
  * Removes a post from X when the provider allows it. Buffer can't delete a tweet that's already out,
  * so then you get the link to delete it yourself.
  */
-export async function unpublish(post: { provider: string; tweetId: string | null; replyTweetId: string | null; externalId: string | null }): Promise<"deleted" | "manual"> {
+export async function unpublish(post: { brand?: Brand; provider: string; tweetId: string | null; replyTweetId: string | null; externalId: string | null; link?: string | null }): Promise<"deleted" | "manual"> {
   if (post.tweetId?.startsWith("dry-")) return "deleted";
   if (post.provider === "xapi" && post.tweetId) {
     const { deleteTweet } = await import("../x/client");
@@ -158,10 +215,10 @@ export async function unpublish(post: { provider: string; tweetId: string | null
     await deleteTweet(post.tweetId);
     return "deleted";
   }
-  if (post.provider === "buffer" && post.externalId && !post.tweetId) {
+  if (post.provider === "buffer" && post.externalId && !post.tweetId && !post.link) {
     // Still queued/sending in Buffer: deleting there stops it.
     try {
-      await bufferDeletePost(post.externalId);
+      await bufferDeletePost(post.externalId, post.brand);
       return "deleted";
     } catch {
       return "manual";

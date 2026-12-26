@@ -4,6 +4,7 @@ import { Card, PageTitle, Skeleton, Badge } from "@/components/ui";
 import { draftsList } from "@/lib/queries";
 import { getSettings } from "@/lib/settings";
 import { slotDate } from "@/lib/time";
+import { BRANDS } from "@/lib/brands";
 
 export default function Page() {
   return (
@@ -40,7 +41,7 @@ async function Body() {
                 <div className="space-y-2">
                   {shown.map((d) => (
                     <div key={d.id}>
-                      <Badge tone={d.status}>{d.status}</Badge> <span className="text-muted">{d.format}</span>
+                      <Badge tone={d.status}>{d.status}</Badge> <span className="text-muted">{d.brand === "tech" ? "" : `${BRANDS[d.brand].emoji} `}{d.format}</span>
                       <div className="mt-1 line-clamp-2">{d.editedText ?? d.variants[d.chosen]?.text ?? d.topic}</div>
                     </div>
                   ))}

@@ -1,6 +1,7 @@
 import { createHook, getWorkflowMetadata, sleep } from "workflow";
 import type { Decision } from "@/lib/actions/drafts";
 import type { Format, Look } from "@/lib/formats";
+import type { Brand } from "@/lib/brands";
 import type { Role } from "@/lib/growth/times";
 import {
   isPausedStep,
@@ -109,7 +110,7 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
  * The day plan starts one of these per slot; `role` says what the slot is for.
  */
 export async function dailyPost(
-  opts: { manual?: boolean; forceTopic?: string; format?: Format; /** Reels: how it should look. */ look?: Look; kind?: "daily" | "manual" | "intro"; slot?: string; role?: Role; slotId?: number } = {},
+  opts: { manual?: boolean; forceTopic?: string; format?: Format; /** Reels: how it should look. */ look?: Look; /** Which account it is for; the main one when left out. */ brand?: Brand; kind?: "daily" | "manual" | "intro"; slot?: string; role?: Role; slotId?: number } = {},
 ) {
   "use workflow";
   const manual = !!opts.manual;
@@ -122,7 +123,7 @@ export async function dailyPost(
   const hook = createHook<Decision>({ token });
   const events = hook[Symbol.asyncIterator]();
 
-  let plan = await planStep(opts.forceTopic, opts.format, opts.role);
+  let plan = await planStep(opts.forceTopic, opts.format, opts.role, opts.brand);
   let draftId = await buildDraft({ ...plan, look: opts.look }, kind);
   await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot, opts.slotId);
 
@@ -150,7 +151,7 @@ export async function dailyPost(
         return { status: "skipped", draftId };
       }
       await markStep(draftId, "skipped");
-      if (ev.reason === "topic") plan = await planStep(undefined, opts.format, opts.role);
+      if (ev.reason === "topic") plan = await planStep(undefined, opts.format, opts.role, opts.brand);
       draftId = await buildDraft({ ...plan, look: opts.look }, kind);
       await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot, opts.slotId);
       continue;
@@ -179,7 +180,7 @@ export async function dailyPost(
   await announcePostedStep(postId);
 
   // Learning loop. Each provider exposes different data, at different speeds.
-  const mode = await publisherModeStep();
+  const mode = await publisherModeStep(opts.brand);
   if (mode === "xapi") {
     await liveWindowStep(postId);
     await sleep("15m");

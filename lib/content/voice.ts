@@ -1,6 +1,7 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, isNull, or } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings } from "../settings";
+import type { Brand } from "../brands";
 
 export const INTERVIEW_QUESTIONS = [
   "What do you actually work on day to day? Stack, languages, kind of company/projects.",
@@ -67,9 +68,11 @@ const NEVER_POST_QUESTION = INTERVIEW_QUESTIONS[11];
  * samples are NOT used; only hard limits, feedback on rejected drafts, and (for the occasional
  * personal post) facts about their work.
  */
-export async function writerContext(personal: boolean) {
+export async function writerContext(personal: boolean, brand: Brand = "tech") {
   const interview = await db().select().from(schema.voiceSamples).where(eq(schema.voiceSamples.kind, "interview")).orderBy(schema.voiceSamples.id);
-  const fb = await db().select().from(schema.feedback).orderBy(desc(schema.feedback.id)).limit(10);
+  // What was wrong with one account's drafts says little about another's. Feedback without a draft is the main one's.
+  const fb = await db().select({ reason: schema.feedback.reason }).from(schema.feedback).leftJoin(schema.drafts, eq(schema.drafts.id, schema.feedback.draftId))
+    .where(brand === "tech" ? or(isNull(schema.drafts.id), eq(schema.drafts.brand, brand)) : eq(schema.drafts.brand, brand)).orderBy(desc(schema.feedback.id)).limit(10);
   const parts: string[] = [];
   const never = interview.find((r) => r.prompt === NEVER_POST_QUESTION)?.text;
   if (never) parts.push(`NEVER POST ABOUT (the author's hard limits):\n${never}`);

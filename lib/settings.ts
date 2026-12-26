@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "./db";
 
 import { DEFAULT_MIX, type Look, type Mix } from "./formats";
+import type { BrandSettings, Channels, SideBrand } from "./brands";
 
 export { FORMATS, CORE_FORMATS, type Format } from "./formats";
 
@@ -43,6 +44,10 @@ export type Settings = {
   radarQueries: string[];
   /** Your X handle, learned from your own posts; used to tell your replies from other people's. */
   xHandle: string;
+  /** The other accounts, each with its own channels and times (lib/brands.ts). Everything above is the main account's. */
+  brands: Partial<Record<SideBrand, BrandSettings>>;
+  /** Which Buffer channels are the main account's. Filled in the first time there is only one it can be. */
+  mainChannels: Channels;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -81,6 +86,8 @@ export const DEFAULT_SETTINGS: Settings = {
     "\"notice period\" OR appraisal \"software engineer\"", "indie hacker OR SaaS founder India",
   ],
   xHandle: "",
+  brands: {},
+  mainChannels: {},
 };
 
 export async function getSettings(): Promise<Settings> {

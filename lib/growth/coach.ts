@@ -10,7 +10,7 @@ import { followSuggestions, regulars } from "./accounts";
 import { RADAR_RUNS } from "../actions/replies";
 import { slotDate } from "../time";
 import { dayKey } from "./times";
-import { todaysPlan, ROLE_LABELS } from "./plan";
+import { todaysPlan, slotLabel } from "./plan";
 
 const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
 
@@ -115,7 +115,7 @@ export async function morningBriefing() {
   else lines.push(`${n++}. ⭐ <b>Pick your regulars</b>: tap ⭐ on reply ideas, or /regular handle. Aim for ${GOALS.regulars} people you reply to most days.`);
   const clock = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: s.timezone, hour: "2-digit", minute: "2-digit" });
   const plan = await todaysPlan(s);
-  if (plan.length) lines.push(`${n++}. 📝 <b>Your posts today</b>: ${plan.map((x) => `${clock(x.at)} ${ROLE_LABELS[x.role]}`).join(" · ")}. Drafts arrive ~2h before each. Be online for ~45 min after each one to reply to every comment.`);
+  if (plan.length) lines.push(`${n++}. 📝 <b>Your posts today</b>: ${plan.map((x) => `${clock(x.at)} ${slotLabel(x)}`).join(" · ")}. Drafts arrive ~2h before each. Be online for ~45 min after each one to reply to every comment.`);
   else lines.push(`${n++}. 📝 <b>No posts planned today</b>. /new, /reel or /meme makes one now.`);
   for (const f of fixes) lines.push(`${n++}. ${f}`);
   lines.push("", `💡 ${tipOfDay()}`);

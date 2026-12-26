@@ -3,6 +3,7 @@ import { db, schema } from "../db";
 import type { Settings } from "../settings";
 import { sampleBeta } from "../content/bandit";
 import { slotDate } from "../time";
+import { brandSettings, isConnected, type Brand } from "../brands";
 
 export type Role = "news" | "mix" | "reel";
 export type WindowName = "morning" | "midday" | "evening";
@@ -64,12 +65,12 @@ export function timeStats(results: PostResult[]): TimeStat[] {
 }
 
 /** Posts from the last 90 days with their 24h numbers, by local minute of the day. */
-export async function postResults(timezone: string): Promise<PostResult[]> {
+export async function postResults(timezone: string, brand: Brand = "tech"): Promise<PostResult[]> {
   const rows = await db()
     .select({ at: schema.posts.postedAt, format: schema.posts.format, score: schema.metrics.score, impressions: schema.metrics.impressions })
     .from(schema.posts)
     .innerJoin(schema.metrics, and(eq(schema.metrics.postId, schema.posts.id), eq(schema.metrics.checkpoint, "24h")))
-    .where(and(gte(schema.posts.postedAt, new Date(Date.now() - 90 * 864e5)), eq(schema.posts.deleted, false)));
+    .where(and(gte(schema.posts.postedAt, new Date(Date.now() - 90 * 864e5)), eq(schema.posts.deleted, false), eq(schema.posts.brand, brand)));
   const local = new Intl.DateTimeFormat("en-GB", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return rows.map((r) => ({ minute: minutes(local.format(r.at)), format: r.format, score: r.score, impressions: r.impressions }));
 }
@@ -98,21 +99,36 @@ export function rolesFor(count: number, reels: number): Role[] {
 
 export const dayKey = (tz: string, d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d);
 
-export const slotsForDay = (day: string) => db().select().from(schema.postSlots).where(eq(schema.postSlots.day, day)).orderBy(schema.postSlots.slotAt);
+/** One account's slots, or everyone's. */
+export const slotsForDay = (day: string, brand?: Brand) => db().select().from(schema.postSlots).where(and(eq(schema.postSlots.day, day), brand ? eq(schema.postSlots.brand, brand) : undefined)).orderBy(schema.postSlots.slotAt);
+
+/** Accounts share the free AI models, so their drafts aren't started at the same time. */
+const APART_MIN = 45;
 
 /**
- * Today's plan, created once. Slots that are too close or already past are left out, so a plan made
- * late in the day only holds what can still be posted.
+ * An account's plan for today, created once. Slots that are too close or already past are left out, so a
+ * plan made late in the day only holds what can still be posted. The other accounts only get reels, at
+ * times the main one isn't using, and only once they are switched on and connected.
  */
-export async function planDay(s: Settings, now = new Date()) {
+export async function planDay(s: Settings, now = new Date(), brand: Brand = "tech") {
   const day = dayKey(s.timezone, now);
-  const existing = await slotsForDay(day);
+  const existing = await slotsForDay(day, brand);
   if (existing.length) return existing;
-  const times = s.fixedSlots.length ? [...s.fixedSlots].sort() : chooseTimes(timeStats(await postResults(s.timezone)), s.postsPerDay);
-  const roles = rolesFor(times.length, s.reelsPerDay);
+  let times: string[], roles: Role[];
+  if (brand === "tech") {
+    times = s.fixedSlots.length ? [...s.fixedSlots].sort() : chooseTimes(timeStats(await postResults(s.timezone)), s.postsPerDay);
+    roles = rolesFor(times.length, s.reelsPerDay);
+  } else {
+    const b = brandSettings(s, brand);
+    if (!b.on || !isConnected(b)) return [];
+    const taken = (await slotsForDay(day)).map((x) => x.slotAt.getTime());
+    const free = timeStats(await postResults(s.timezone, brand)).filter((t) => taken.every((at) => Math.abs(slotDate(t.time, s.timezone, now).getTime() - at) >= APART_MIN * 6e4));
+    times = b.times.length ? [...b.times].sort() : chooseTimes(free, b.perDay);
+    roles = times.map(() => "reel");
+  }
   const rows = times
-    .map((t, idx) => ({ day, idx, role: roles[idx], slotAt: slotDate(t, s.timezone, now) }))
+    .map((t, idx) => ({ brand, day, idx, role: roles[idx], slotAt: slotDate(t, s.timezone, now) }))
     .filter((r) => r.slotAt.getTime() > now.getTime() + 20 * 6e4);
   if (rows.length) await db().insert(schema.postSlots).values(rows).onConflictDoNothing();
-  return slotsForDay(day);
+  return slotsForDay(day, brand);
 }

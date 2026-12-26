@@ -43,10 +43,20 @@ const MEMES = [
   { text: "Debugging in 2026", asset: { kind: "meme", layout: "approve", title: null, panels: [{ label: "no", text: "Read the stack trace" }, { label: "yes", text: "Paste it into three AI chats" }] } },
 ];
 
+function reel(i: number, story: boolean) {
+  const line = (label: string, voice: string, text: string, mood: string, icon: string) => ({ label, voice, text, mood, icon, title: null, emphasis: null, shot: story ? `${label} speaks` : null, act: null, show: { type: "icon", items: [], tone: "neutral" } });
+  return {
+    kind: "reel", style: story ? "story" : "skit", host: "phone", narrator: "female",
+    hook: "Beta, yeh AI wala photo banao", hookIcon: "device-mobile", hookEmphasis: "AI wala photo", hookShot: story ? "Mummy holds out a phone" : null, hookAct: null,
+    scenes: [line("Aarav", "male", "Mummy, login karna padega", "tired", "key"), line("Mummy", "female", "Password? Sharma aunty ko pata hai", "matter of fact", "lock-key"), line("Aarav", "male", "Aapka password unko kaise pata?!", "shocked", "warning")].slice(0, 2 + (i % 2)),
+    end: "Unhone hi toh banaya tha", endIcon: "eye-slash", endVoice: "female", endMood: "proud", endEmphasis: "Unhone hi", endShot: story ? "Mummy shrugs" : null, endAct: null,
+  };
+}
+
 // Shaped like the writer's raw output (nullable fields), not the stored Variant.
 function variant(i: number, format?: string) {
   if (format === "meme") return { selfReply: null, thread: [], ...MEMES[i % MEMES.length] };
-  if (format === "reel") return { selfReply: null, thread: [], text: "every family group right now", asset: { kind: "reel", style: "skit", hook: "Mummy finds the AI photo app", hookIcon: "device-mobile", narrator: "male", scenes: [{ label: "Mummy", icon: "camera", text: "Beta, isme mera saree wala photo banao", voice: "female", mood: "excited", show: { type: "icon", items: [], tone: "neutral" } }, { label: "Me", icon: "key", text: "Mummy, login karna padega", voice: "male", mood: "tired", show: { type: "icon", items: [], tone: "neutral" } }, { label: "Mummy", icon: "lock-key", text: "Password? Sharma aunty ko pata hai", voice: "female", mood: "matter of fact", show: { type: "icon", items: [], tone: "neutral" } }].slice(0, 2 + (i % 2)), end: "Sharma aunty ko sab pata hai", endIcon: "eye-slash", endVoice: "male", endMood: "defeated" } };
+  if (format === "reel" || format === "series") return { selfReply: null, thread: [], text: "every family group right now", asset: reel(i, format === "series") };
   if (format === "random") return { selfReply: null, thread: [], asset: null, text: ["The fastest code is the code you deleted in review.", "Every TODO is a promise to a stranger: future you.", "Naming things is hard because it's design wearing a disguise."][i % 3] };
   const v = VARIANTS[i % VARIANTS.length];
   const base = { selfReply: null, ...v, asset: v.asset && v.asset.kind === "code" ? { title: null, ...v.asset } : v.asset };

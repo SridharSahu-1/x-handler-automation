@@ -7,6 +7,7 @@ const LINKS = [
   ["/", "Overview"],
   ["/drafts", "Drafts"],
   ["/posts", "Posts"],
+  ["/accounts", "Accounts"],
   ["/analytics", "Analytics"],
   ["/calendar", "Calendar"],
   ["/trends", "Trends"],

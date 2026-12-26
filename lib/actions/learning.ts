@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, setSetting } from "../settings";
 import { updateArm, armKey } from "../content/bandit";
@@ -26,8 +26,10 @@ export async function recordRating(postId: number, rating: number) {
 /** Bandit update: did this pillar×format beat the median 24h score? */
 export async function updateBanditFor(postId: number) {
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
-  if (!p?.pillar || !p.format) return;
-  const all = await db().select().from(schema.metrics).where(eq(schema.metrics.checkpoint, "24h"));
+  // Only the main account chooses between topics and formats; the others learn their times (growth/times.ts).
+  if (!p?.pillar || !p.format || p.brand !== "tech") return;
+  const others = new Set((await db().select({ id: schema.posts.id }).from(schema.posts).where(ne(schema.posts.brand, "tech"))).map((x) => x.id));
+  const all = (await db().select().from(schema.metrics).where(eq(schema.metrics.checkpoint, "24h"))).filter((m) => !others.has(m.postId));
   const mine = all.find((m) => m.postId === postId);
   if (!mine) return;
   const sorted = all.map((m) => m.score).sort((a, b) => a - b);

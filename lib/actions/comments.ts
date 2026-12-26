@@ -14,7 +14,7 @@ const esc = (t: string) => t.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt
 export async function myHandle(): Promise<string> {
   const s = await getSettings();
   if (s.xHandle) return s.xHandle;
-  const [p] = await db().select().from(schema.posts).where(isNotNull(schema.posts.tweetId)).orderBy(desc(schema.posts.id)).limit(5);
+  const [p] = await db().select().from(schema.posts).where(and(isNotNull(schema.posts.tweetId), eq(schema.posts.brand, "tech"))).orderBy(desc(schema.posts.id)).limit(5);
   if (!p?.tweetId || p.tweetId.startsWith("dry-")) return "";
   const author = (await publicCounts(p.tweetId).catch(() => null))?.author;
   if (author) await setSetting("xHandle", author);
@@ -33,7 +33,7 @@ export async function checkComments(opts: { postIds?: number[]; hours?: number; 
   const posts = await db()
     .select()
     .from(schema.posts)
-    .where(and(isNotNull(schema.posts.tweetId), eq(schema.posts.deleted, false), opts.postIds?.length ? inArray(schema.posts.id, opts.postIds) : gte(schema.posts.postedAt, since)))
+    .where(and(isNotNull(schema.posts.tweetId), eq(schema.posts.brand, "tech"), eq(schema.posts.deleted, false), opts.postIds?.length ? inArray(schema.posts.id, opts.postIds) : gte(schema.posts.postedAt, since)))
     .orderBy(desc(schema.posts.id))
     .limit(5);
   const me = (await myHandle()).toLowerCase();

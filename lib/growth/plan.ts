@@ -2,13 +2,17 @@ import { inArray } from "drizzle-orm";
 import { db, schema } from "../db";
 import type { Settings } from "../settings";
 import { slotDate } from "../time";
+import { BRANDS, type Brand } from "../brands";
 import { dayKey, postResults, slotsForDay, timeStats, WINDOWS, rolesFor, chooseTimes, type Role, type WindowName } from "./times";
 
 export const ROLE_LABELS: Record<Role, string> = { news: "📰 Today's top story", mix: "🎲 Post from your mix", reel: "🎬 Reel" };
 
-export type PlanRow = { at: Date; role: Role; state: string; text: string | null };
+/** The slot's label, with the account when it isn't the main one. */
+export const slotLabel = (r: { role: Role; brand: Brand }) => (r.brand === "tech" ? ROLE_LABELS[r.role] : `${BRANDS[r.brand].emoji} ${BRANDS[r.brand].name} reel`);
 
-/** Today's slots with what became of each one. */
+export type PlanRow = { brand: Brand; at: Date; role: Role; state: string; text: string | null };
+
+/** Today's slots, every account's, with what became of each one. */
 export async function todaysPlan(s: Settings): Promise<PlanRow[]> {
   const slots = await slotsForDay(dayKey(s.timezone));
   const ids = slots.flatMap((x) => (x.draftId ? [x.draftId] : []));
@@ -16,7 +20,7 @@ export async function todaysPlan(s: Settings): Promise<PlanRow[]> {
   return slots.map((x) => {
     const d = drafts.find((y) => y.id === x.draftId);
     const state = d ? d.status : x.status === "started" ? "drafting" : x.slotAt < new Date() ? "missed" : "planned";
-    return { at: x.slotAt, role: x.role as Role, state, text: d ? (d.editedText ?? d.variants[d.chosen]?.text ?? d.topic) : null };
+    return { brand: x.brand, at: x.slotAt, role: x.role as Role, state, text: d ? (d.editedText ?? d.variants[d.chosen]?.text ?? d.topic) : null };
   });
 }
 

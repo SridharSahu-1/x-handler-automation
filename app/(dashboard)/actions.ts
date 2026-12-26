@@ -15,6 +15,8 @@ import { llmText } from "@/lib/llm";
 import { WRITER_SYSTEM, FORMAT_GUIDES } from "@/lib/content/prompts";
 import { writerContext } from "@/lib/content/voice";
 import { FORMATS, type Format } from "@/lib/settings";
+import { BRAND_DEFAULTS, brandName, brandSettings, isBrand, isConnected, isSideBrand, looksOf, SERVICES, SERVICE_NAMES, type BrandSettings, type Channels } from "@/lib/brands";
+import { bufferChannels, claimMain, hasBuffer, mainIds } from "@/lib/publisher/buffer";
 import { EXTRA_FORMATS, isFormat, isLook, type Look } from "@/lib/formats";
 import { dailyPost } from "@/workflows/daily-post";
 import { replySuggestions } from "@/workflows/replies";
@@ -59,9 +61,9 @@ export async function saveEdit(draftId: number, text: string) {
   return msg;
 }
 
-export async function newDraft(topic?: string, format?: string, look?: string) {
+export async function newDraft(topic?: string, format?: string, look?: string, brand?: string) {
   await guard();
-  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined, format: isFormat(format) ? format : undefined, ...(isLook(look) ? { look } : {}) }]);
+  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined, format: isFormat(format) ? format : undefined, ...(isLook(look) ? { look } : {}), ...(isSideBrand(brand) ? { brand } : {}) }]);
   revalidatePath("/drafts");
   return run.runId;
 }
@@ -113,6 +115,55 @@ export async function saveSettings(formData: FormData) {
   };
   for (const [k, v] of Object.entries(next)) await setSetting(k as keyof Settings, v as never);
   revalidatePath("/", "layout");
+}
+
+/** Saves another account's channels, times and style. Says what's wrong instead of saving half of it. */
+export async function saveBrand(_: string, formData: FormData): Promise<string> {
+  await guard();
+  const brand = formData.get("brand");
+  if (!isBrand(brand)) return "Unknown account.";
+  const s = await getSettings();
+  let list: Awaited<ReturnType<typeof bufferChannels>>;
+  try {
+    list = hasBuffer(brand) ? await bufferChannels(brand) : [];
+  } catch (e) {
+    return `Not saved: couldn't ask Buffer (${e instanceof Error ? e.message.slice(0, 120) : e}).`;
+  }
+  const channels: Channels = {};
+  for (const service of SERVICES) {
+    const id = String(formData.get(service) ?? "");
+    if (!id) continue;
+    if (!list.some((c) => c.id === id && c.service === service)) return `Not saved: that ${SERVICE_NAMES[service]} channel isn't connected in Buffer any more. Reload this page.`;
+    channels[service] = id;
+  }
+  if (!isSideBrand(brand)) {
+    const theirs = Object.values(s.brands).flatMap((b) => Object.values(b?.channels ?? {}));
+    if (Object.values(channels).some((id) => theirs.includes(id))) return "Not saved: another account already uses that channel.";
+    await setSetting("mainChannels", channels);
+    revalidatePath("/accounts");
+    return "Saved.";
+  }
+  if (isConnected({ ...BRAND_DEFAULTS, channels })) {
+    const unclear = hasBuffer() ? await claimMain() : null;
+    if (unclear) return `Not saved. ${unclear}.`;
+  }
+  const main = await mainIds();
+  const mine = Object.entries(channels).find(([, id]) => main.has(id));
+  if (mine) return `Not saved: that ${SERVICE_NAMES[mine[0] as keyof Channels]} channel belongs to ${brandName("tech")}.`;
+  const look = formData.get("look");
+  const next: BrandSettings = {
+    ...brandSettings(s, brand),
+    on: formData.get("on") === "on",
+    perDay: Math.min(2, Math.max(1, Number(formData.get("perDay")) || 1)),
+    times: [...new Set(String(formData.get("times") ?? "").match(/\b([01]\d|2[0-3]):[0-5]\d\b/g) ?? [])].sort().filter((t) => t >= "07:00").slice(0, 2),
+    ...(isLook(look) && looksOf(brand).includes(look) ? { look } : {}),
+    handle: String(formData.get("handle") ?? "").trim().replace(/^@/, "").slice(0, 40),
+    channels,
+  };
+  if (next.on && !isConnected(next)) return "Not saved: pick at least one channel before turning on daily reels.";
+  await setSetting("brands", { ...s.brands, [brand]: next });
+  revalidatePath("/", "layout");
+  return next.on ? "Saved. Daily reels start with tomorrow's plan." : "Saved.";
 }
 
 /** Shares can't add up to more than 100%: scale them down proportionally if they do. */

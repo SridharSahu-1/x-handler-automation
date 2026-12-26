@@ -4,6 +4,7 @@ import { PageTitle, Skeleton, Empty, Badge } from "@/components/ui";
 import { DeletePostButton } from "@/components/small-actions";
 import { postsWithMetrics } from "@/lib/queries";
 import { postUrl } from "@/lib/publisher";
+import { brandName } from "@/lib/brands";
 
 export default function Page() {
   return (
@@ -27,16 +28,17 @@ async function List() {
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
             <span className="font-mono">#{p.id}</span>
             <span>{new Date(p.postedAt).toLocaleString()}</span>
-            <span>{p.pillar} · {p.format}</span>
+            <span>{p.brand === "tech" ? p.pillar : brandName(p.brand)} · {p.format}</span>
             {p.hasMedia && <Badge>image</Badge>}
             {p.deleted && <Badge tone="error">deleted</Badge>}
             <Badge>{p.provider}</Badge>
             {p.tweetId?.startsWith("dry-") && <Badge tone="warn">dry run</Badge>}
-            {!p.tweetId && !p.deleted && <Badge tone="pending">{p.provider === "manual" ? "waiting for your link" : "sending"}</Badge>}
+            {!p.tweetId && !p.link && !p.deleted && <Badge tone="pending">{p.provider === "manual" ? "waiting for your link" : "sending"}</Badge>}
             <span className="ml-auto flex gap-2">
               {postUrl(p.tweetId) && (
                 <a className="underline" href={postUrl(p.tweetId)!} target="_blank" rel="noreferrer">Open on X</a>
               )}
+              {!p.tweetId && p.link && <a className="underline" href={p.link} target="_blank" rel="noreferrer">Open post</a>}
               {!p.deleted && <DeletePostButton id={p.id} />}
             </span>
           </div>

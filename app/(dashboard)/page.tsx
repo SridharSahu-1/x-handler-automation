@@ -6,7 +6,7 @@ import { PauseToggle, NewDraftButton } from "@/components/controls";
 import { overviewData } from "@/lib/queries";
 import { getSettings } from "@/lib/settings";
 import { fmtLocal } from "@/lib/time";
-import { nextSlot, todaysPlan, ROLE_LABELS } from "@/lib/growth/plan";
+import { nextSlot, todaysPlan, slotLabel } from "@/lib/growth/plan";
 import { isDryRun, optionalEnv } from "@/lib/env";
 import { publisherMode } from "@/lib/publisher";
 import { Countdown } from "@/components/countdown";
@@ -66,9 +66,9 @@ async function Overview() {
         {plan.length ? (
           <ul className="space-y-2 text-sm">
             {plan.map((p) => (
-              <li key={p.at.toISOString()} className="flex items-baseline gap-3">
+              <li key={`${p.brand}${p.at.toISOString()}`} className="flex items-baseline gap-3">
                 <span className="w-28 shrink-0 tabular-nums text-muted">{fmtLocal(p.at, s.timezone)}</span>
-                <span className="shrink-0">{ROLE_LABELS[p.role]}</span>
+                <span className="shrink-0">{slotLabel(p)}</span>
                 <Badge tone={p.state}>{p.state}</Badge>
                 {p.text && <span className="truncate text-muted">{p.text}</span>}
               </li>

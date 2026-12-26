@@ -20,9 +20,12 @@ import { doctorReel } from "./reel-doctor";
 import type { Variant, SourceRef, AssetSpec, ReelSpec } from "../db/schema";
 import { tweetLength, MAX_TWEET } from "./length";
 import { log } from "../log";
+import { BRAND_NOTES, BRAND_THEMES, BRANDS, brandSettings, type Brand } from "../brands";
 import { clip } from "../text";
 
 export type TopicPlan = {
+  /** The account it is for; the main one when left out. */
+  brand?: Brand;
   pillar: string;
   format: Format;
   topic: string;
@@ -98,8 +101,12 @@ async function unusedBuildNote(): Promise<string | null> {
  * a trending take, a meme, a random thought, or (most days) a research post where the bandit picks
  * pillar × format among pillars with fresh material.
  */
-export async function planTopic(opts: { forceTopic?: string; format?: Format; role?: Role } = {}): Promise<TopicPlan> {
+export async function planTopic(opts: { forceTopic?: string; format?: Format; role?: Role; brand?: Brand } = {}): Promise<TopicPlan> {
   const s = await getSettings();
+  if (opts.brand && opts.brand !== "tech") {
+    // Fiction: no trends, no research, always a reel.
+    return { brand: opts.brand, pillar: BRANDS[opts.brand].name, format: opts.format === "series" ? "series" : "reel", topic: opts.forceTopic ?? (await freshTheme(BRAND_THEMES[opts.brand])), trendId: null, url: null, research: false };
+  }
   const extra: ExtraFormat | null = opts.format
     ? (["thread", "trending", "meme", "random", "build"].includes(opts.format) ? (opts.format as ExtraFormat) : null)
     : opts.forceTopic ? null : opts.role === "news" || opts.role === "reel" ? null : pickExtraFormat(s.mix);
@@ -156,7 +163,7 @@ export async function planTopic(opts: { forceTopic?: string; format?: Format; ro
     if (viral && Math.random() < 0.75) return fromTrend(viral, "meme");
     return { pillar: DESI_PILLAR, format: "meme", topic: await freshTheme(INDIAN_MEME_THEMES), trendId: null, url: null };
   }
-  const [last] = await db().select().from(schema.drafts).where(eq(schema.drafts.status, "posted")).orderBy(desc(schema.drafts.id)).limit(1);
+  const [last] = await db().select().from(schema.drafts).where(and(eq(schema.drafts.status, "posted"), eq(schema.drafts.brand, "tech"))).orderBy(desc(schema.drafts.id)).limit(1);
   // The day's most important story comes before the learner's favourite topic: choosing the topic first
   // is how big news used to get missed. The news slot always takes it; other slots only if it's huge.
   const top = topStory(trends, opts.role === "news" ? 0 : MUST_COVER);
@@ -193,10 +200,10 @@ async function nowNote() {
 }
 
 /** The parts of this draft's story that came before it, oldest first. The same topic asked for again is the next part. */
-async function earlierParts(d: { id: number; topic: string | null; format: string | null }): Promise<ReelSpec[]> {
+async function earlierParts(d: { id: number; brand: Brand; topic: string | null; format: string | null }): Promise<ReelSpec[]> {
   if (d.format !== "series" || !d.topic) return [];
   const rows = await db().select({ variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
-    .where(and(eq(schema.drafts.format, "series"), eq(schema.drafts.topic, d.topic), lt(schema.drafts.id, d.id), inArray(schema.drafts.status, KEPT))).orderBy(desc(schema.drafts.id)).limit(PARTS);
+    .where(and(eq(schema.drafts.format, "series"), eq(schema.drafts.topic, d.topic), eq(schema.drafts.brand, d.brand), lt(schema.drafts.id, d.id), inArray(schema.drafts.status, KEPT))).orderBy(desc(schema.drafts.id)).limit(PARTS);
   const parts: ReelSpec[] = [];
   for (const r of rows) {
     const asset = r.variants[r.chosen]?.asset;
@@ -210,24 +217,24 @@ async function earlierParts(d: { id: number; topic: string | null; format: strin
 const KEPT = ["pending", "approved", "posted"];
 
 /** The story that still has parts to come, if the latest one does. */
-export async function unfinishedStory(): Promise<{ topic: string; next: number; look: Look } | null> {
-  const [r] = await db().select({ topic: schema.drafts.topic, look: schema.drafts.look, variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
+export async function unfinishedStory(): Promise<{ topic: string; next: number; look: Look; brand: Brand } | null> {
+  const [r] = await db().select({ topic: schema.drafts.topic, brand: schema.drafts.brand, look: schema.drafts.look, variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
     .where(and(eq(schema.drafts.format, "series"), inArray(schema.drafts.status, KEPT))).orderBy(desc(schema.drafts.id)).limit(1);
   const asset = r?.variants[r.chosen]?.asset;
   const part = asset?.kind === "reel" ? asset.part : undefined;
-  return r?.topic && part && part.n < part.of ? { topic: r.topic, next: part.n + 1, look: storyLook(r.look) } : null;
+  return r?.topic && part && part.n < part.of ? { topic: r.topic, next: part.n + 1, look: storyLook(r.look), brand: r.brand } : null;
 }
 
-async function storyNote(d: { id: number; topic: string | null; format: string | null }) {
+async function storyNote(d: { id: number; brand: Brand; topic: string | null; format: string | null }) {
   if (d.format !== "series") return "";
   const before = await earlierParts(d);
   return `\n\nTHIS IS PART ${before.length + 1} OF ${PARTS}.${before.length ? ` STORY SO FAR (same two characters with the same labels and voices, carry on from the last line, don't repeat it):\n${before.map((p, i) => `Part ${i + 1}:\n${reelText(p)}`).join("\n\n")}` : ""}`;
 }
 
-async function draftContext(d: { id: number; topic: string | null; look: Look | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
+async function draftContext(d: { id: number; brand: Brand; topic: string | null; look: Look | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
   const s = await getSettings();
   const format = (d.format ?? "take") as Format;
-  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" || d.look === "pixel" ? LOOK_NOTES[d.look ?? "sets"] : ""), acted: d.look === "film" || d.look === "pixel", hinglish: usesHinglish(d.id, format, s.hinglishShare) };
+  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal, d.brand), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" || d.look === "pixel" ? LOOK_NOTES[d.look ?? "sets"] : "") + (d.brand === "tech" ? "" : `\n\n${BRAND_NOTES[d.brand]}`), acted: d.look === "film" || d.look === "pixel", hinglish: d.brand !== "tech" || usesHinglish(d.id, format, s.hinglishShare) };
 }
 
 /** Stage 1: opens the draft and gathers its sources. Returns the draft id. */
@@ -239,9 +246,11 @@ export async function researchDraft(plan: TopicPlan, kind: "daily" | "manual" | 
     .where(and(eq(schema.drafts.status, "generating"), lt(schema.drafts.updatedAt, new Date(Date.now() - STALE_MS))));
   // Most posts are professional takes on the topic; only an occasional one may use the author's own work.
   const personal = plan.format === "build" || (!isLight(plan.format) && !isReel(plan.format) && Math.random() < (await getSettings()).personalShare);
+  const brand = plan.brand ?? "tech", s = await getSettings();
+  const usual = brand === "tech" ? s.reelLook : brandSettings(s, brand).look;
   const [draft] = await db()
     .insert(schema.drafts)
-    .values({ kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal, look: plan.format === "series" ? storyLook(plan.look) : plan.format === "reel" ? (plan.look ?? (await getSettings()).reelLook) : null })
+    .values({ brand, kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal, look: plan.format === "series" ? storyLook(plan.look) : plan.format === "reel" ? (plan.look ?? usual) : null })
     .returning();
   try {
     // Random thoughts need no research; trends always do, even when their link is an X search page.
@@ -264,7 +273,7 @@ export async function writeDraft(draftId: number): Promise<number> {
   const d = await loadDraft(draftId);
   if (d.variants.length) return d.variants.length; // already written (step replay)
   const ctx = await draftContext(d);
-  const avoid = (await db().select({ text: schema.posts.text }).from(schema.posts).orderBy(desc(schema.posts.id)).limit(10)).map((r) => r.text);
+  const avoid = (await db().select({ text: schema.posts.text }).from(schema.posts).where(eq(schema.posts.brand, d.brand)).orderBy(desc(schema.posts.id)).limit(10)).map((r) => r.text);
   const variants = await writeVariants({ ...ctx, pillar: d.pillar ?? "", topic: d.topic ?? "", avoid });
   await db().update(schema.drafts).set({ variants, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
   return variants.length;
@@ -581,6 +590,7 @@ async function fetchClips(v: Variant): Promise<(Uint8Array | null)[] | undefined
 export async function finishDraft(draftId: number) {
   const d = await loadDraft(draftId);
   const s = await getSettings();
+  const handle = d.brand === "tech" ? s.xHandle : brandSettings(s, d.brand).handle;
   // Jokes and one-liners don't cite sources: a link would kill the joke and the reach.
   const source = isLight(d.format) || isReel(d.format) ? undefined : d.sources[0]?.url;
   const ranked = [...d.variants].sort((a, b) => rank(b) - rank(a));
@@ -609,7 +619,7 @@ export async function finishDraft(draftId: number) {
         if (v.asset.style === "story") v.asset.part = { n: (await earlierParts(d)).length + 1, of: PARTS };
         const voice = v.film ? null : await recordedVoice(v);
         v.voiceless = !v.film && !voice;
-        const r = v.film ? await filmedReel(v.film, v.asset, draftId) : (await pixelReel(v, v.asset, draftId, voice)) ?? (d.look === "classic" ? await classicReel(v.asset, { seed: draftId, handle: s.xHandle, voice }) : await renderReel(v.asset, { seed: draftId, handle: s.xHandle, voice, clips: await fetchClips(v) }));
+        const r = v.film ? await filmedReel(v.film, v.asset, draftId) : (await pixelReel(v, v.asset, draftId, voice)) ?? (d.look === "classic" ? await classicReel(v.asset, { seed: draftId, handle, voice }) : await renderReel(v.asset, { seed: draftId, handle, voice, clips: await fetchClips(v) }));
         v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
         v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
         await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${v.voiceless ? "music only" : "with voice"}`);

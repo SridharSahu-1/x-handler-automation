@@ -1,4 +1,6 @@
 import { env, optionalEnv } from "../env";
+import { getSettings, setSetting } from "../settings";
+import { brandSettings, SERVICE_NAMES, SERVICES, SIDE_BRANDS, type Brand, type Service } from "../brands";
 
 /**
  * Buffer's GraphQL API (free plan: 1 key, ~1,000 requests per channel per 30 days).
@@ -8,10 +10,14 @@ const API = "https://api.buffer.com";
 
 type GqlResponse<T> = { data?: T; errors?: { message: string }[] };
 
-export async function bufferGql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+/** The other accounts may live in a Buffer account of their own (its free plan holds 3 channels): BUFFER_API_KEY_COMEDY. */
+const ownKey = (brand: Brand) => (brand === "tech" ? undefined : optionalEnv(`BUFFER_API_KEY_${brand.toUpperCase()}`));
+export const hasBuffer = (brand: Brand = "tech") => !!(ownKey(brand) ?? optionalEnv("BUFFER_API_KEY"));
+
+export async function bufferGql<T>(query: string, variables: Record<string, unknown> = {}, brand: Brand = "tech"): Promise<T> {
   const res = await fetch(API, {
     method: "POST",
-    headers: { Authorization: `Bearer ${env("BUFFER_API_KEY")}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${ownKey(brand) ?? env("BUFFER_API_KEY")}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
   });
   if (res.status === 429) throw new Error("Buffer rate limit reached (free plan: ~1,000 requests/channel/30 days)");
@@ -33,42 +39,75 @@ export type BufferPost = {
 
 const POST_FIELDS = "id status externalLink error { message }";
 
-/** The first connected channel of a service ("twitter", "threads", ...) on the Buffer account. */
-async function findChannel(service: string): Promise<string | null> {
-  const { account } = await bufferGql<{ account: { organizations: { id: string }[] } }>("{ account { organizations { id } } }");
+export type BufferChannel = { id: string; name: string; service: Service };
+
+/** Every channel connected on the Buffer account a brand uses, that this app can post to. */
+export async function bufferChannels(brand: Brand = "tech"): Promise<BufferChannel[]> {
+  const { account } = await bufferGql<{ account: { organizations: { id: string }[] } }>("{ account { organizations { id } } }", {}, brand);
+  const out: BufferChannel[] = [];
   for (const org of account.organizations) {
-    const { channels } = await bufferGql<{ channels: { id: string; service: string; isDisconnected: boolean }[] }>(
-      "query($org: OrganizationId!) { channels(input: { organizationId: $org }) { id service isDisconnected } }",
+    const { channels } = await bufferGql<{ channels: { id: string; name: string; displayName?: string | null; service: string; isDisconnected: boolean }[] }>(
+      "query($org: OrganizationId!) { channels(input: { organizationId: $org }) { id name displayName service isDisconnected } }",
       { org: org.id },
+      brand,
     );
-    const ch = channels.find((c) => c.service === service && !c.isDisconnected);
-    if (ch) return ch.id;
+    for (const c of channels) if (!c.isDisconnected && (SERVICES as readonly string[]).includes(c.service)) out.push({ id: c.id, name: c.name || c.displayName || c.id, service: c.service as Service });
+  }
+  return out;
+}
+
+const FIXED = { twitter: "BUFFER_CHANNEL_ID", threads: "BUFFER_THREADS_CHANNEL_ID", instagram: "BUFFER_INSTAGRAM_CHANNEL_ID" } as const;
+
+/**
+ * The main account's channel on a network, or null when there is none. Remembered once found: connecting
+ * another account's channel later must never redirect the main one's posts. When there are several it
+ * could be, it refuses to guess.
+ */
+export async function mainChannel(service: Service): Promise<string | null> {
+  const fixed = optionalEnv(FIXED[service]);
+  if (fixed) return fixed;
+  const s = await getSettings();
+  const kept = s.mainChannels[service];
+  if (kept) return kept;
+  const taken = SIDE_BRANDS.map((b) => brandSettings(s, b).channels[service]);
+  const mine = (await bufferChannels()).filter((c) => c.service === service && !taken.includes(c.id));
+  if (mine.length > 1) throw new Error(`several ${SERVICE_NAMES[service]} channels: pick yours in Dashboard > Accounts`);
+  if (!mine.length) return null;
+  await setSetting("mainChannels", { ...s.mainChannels, [service]: mine[0].id });
+  return mine[0].id;
+}
+
+/** Channels known to be the main account's: no other account may post there. */
+export async function mainIds(): Promise<Set<string>> {
+  const { mainChannels } = await getSettings();
+  return new Set(SERVICES.flatMap((x) => [optionalEnv(FIXED[x]), mainChannels[x]].filter((id): id is string => !!id)));
+}
+
+/**
+ * Settles which channels are the main account's before another account picks from the rest.
+ * Returns what's in the way: a network where it can't tell.
+ */
+export async function claimMain(): Promise<string | null> {
+  const s = await getSettings();
+  for (const x of ["twitter", ...(s.crossPostThreads ? ["threads"] : []), ...(s.crossPostInstagram ? ["instagram"] : [])] as Service[]) {
+    try {
+      await mainChannel(x);
+    } catch (e) {
+      return `First choose which channel is your main account's: ${e instanceof Error ? e.message : e}`;
+    }
   }
   return null;
 }
 
-let _channel: string | null = null;
-/** Your connected X channel: BUFFER_CHANNEL_ID, or the first connected twitter channel on the account. */
+/** Your connected X channel. */
 export async function bufferChannelId(): Promise<string> {
-  if (_channel) return _channel;
-  const fixed = optionalEnv("BUFFER_CHANNEL_ID");
-  if (fixed) return (_channel = fixed);
-  const found = await findChannel("twitter");
-  if (found) return (_channel = found);
+  const found = await mainChannel("twitter");
+  if (found) return found;
   throw new Error("No connected X channel in Buffer. Connect your X account at buffer.com first.");
 }
 
-let _threadsChannel: string | null | undefined;
-/** Your connected Threads channel: BUFFER_THREADS_CHANNEL_ID, or found on the account; null if none. */
-export async function bufferThreadsChannelId(): Promise<string | null> {
-  if (_threadsChannel !== undefined) return _threadsChannel;
-  const fixed = optionalEnv("BUFFER_THREADS_CHANNEL_ID");
-  if (fixed) return (_threadsChannel = fixed);
-  const found = await findChannel("threads");
-  // A missing channel isn't cached, so connecting one later works without a redeploy.
-  if (found) _threadsChannel = found;
-  return found;
-}
+/** Your connected Threads channel; null if none. */
+export const bufferThreadsChannelId = () => mainChannel("threads");
 
 type Media = { imageUrl?: string | null; videoUrl?: string | null };
 
@@ -78,16 +117,12 @@ type Media = { imageUrl?: string | null; videoUrl?: string | null };
  */
 const bufferAssets = (p: Media) => (p.videoUrl ? [{ video: { url: p.videoUrl } }] : p.imageUrl ? [{ image: { url: p.imageUrl } }] : []);
 
-let _instagramChannel: string | null = null;
-/** Your connected Instagram channel, or null. */
-export async function bufferInstagramChannelId(): Promise<string | null> {
-  return (_instagramChannel ??= optionalEnv("BUFFER_INSTAGRAM_CHANNEL_ID") ?? (await findChannel("instagram")));
-}
+export const bufferInstagramInput = (channelId: string, p: { text: string; videoUrl?: string | null }) => ({ channelId, text: p.text, schedulingType: "automatic", mode: "shareNow", assets: bufferAssets(p), metadata: { instagram: { type: "reel", shouldShareToFeed: true } } });
 
 export async function bufferCreateInstagramReel(p: { text: string; videoUrl: string }): Promise<BufferPost> {
-  const channelId = await bufferInstagramChannelId();
+  const channelId = await mainChannel("instagram");
   if (!channelId) throw new Error("No Instagram channel connected in Buffer.");
-  return createPost({ channelId, text: p.text, schedulingType: "automatic", mode: "shareNow", assets: bufferAssets(p), metadata: { instagram: { type: "reel", shouldShareToFeed: true } } });
+  return createPost(bufferInstagramInput(channelId, p));
 }
 
 /** Threads (Meta) post input. A chain goes in metadata.threads.thread, root post included. */
@@ -130,27 +165,36 @@ export async function bufferCreatePost(p: Media & { text: string; selfReply?: st
   return createPost(bufferPostInput(await bufferChannelId(), p));
 }
 
-async function createPost(input: Record<string, unknown>): Promise<BufferPost> {
+/** Posts for another account, to a channel it owns. */
+export function bufferPostTo(brand: Brand, service: Service, channelId: string, p: Media & { text: string }): Promise<BufferPost> {
+  const input = service === "instagram" ? bufferInstagramInput(channelId, p) : service === "threads" ? bufferThreadsInput(channelId, p) : bufferPostInput(channelId, p);
+  return createPost(input, brand);
+}
+
+async function createPost(input: Record<string, unknown>, brand: Brand = "tech"): Promise<BufferPost> {
   const { createPost } = await bufferGql<{ createPost: { __typename: string; post?: BufferPost; message?: string } }>(
     `mutation($input: CreatePostInput!) { createPost(input: $input) { __typename ... on PostActionSuccess { post { ${POST_FIELDS} } } ... on MutationError { message } } }`,
     { input },
+    brand,
   );
   if (!createPost.post) throw new Error(`Buffer rejected the post (${createPost.__typename}): ${createPost.message ?? "unknown error"}`);
   return createPost.post;
 }
 
-export async function bufferGetPost(id: string, withMetrics = false): Promise<BufferPost> {
+export async function bufferGetPost(id: string, withMetrics = false, brand: Brand = "tech"): Promise<BufferPost> {
   const { post } = await bufferGql<{ post: BufferPost }>(
     `query($id: PostId!) { post(input: { id: $id }) { ${POST_FIELDS}${withMetrics ? " metrics { type value } metricsUpdatedAt" : ""} } }`,
     { id },
+    brand,
   );
   return post;
 }
 
-export async function bufferDeletePost(id: string) {
+export async function bufferDeletePost(id: string, brand: Brand = "tech") {
   const { deletePost } = await bufferGql<{ deletePost: { __typename: string; message?: string } }>(
     "mutation($id: PostId!) { deletePost(input: { id: $id }) { __typename ... on MutationError { message } } }",
     { id },
+    brand,
   );
   if (deletePost.__typename !== "DeletePostSuccess") throw new Error(deletePost.message ?? deletePost.__typename);
 }

@@ -2,7 +2,7 @@ import { sleep } from "workflow";
 import { planDayStep, startSlotStep } from "./steps";
 
 /**
- * Runs once each morning: fixes today's posting times, then wakes up before each one to research and
+ * Runs once each morning: fixes today's posting times for every account, then wakes up before each one to research and
  * draft on what's happening at that point, so an evening post isn't written from the morning's news.
  */
 export async function dayPlan() {

@@ -4,6 +4,7 @@ import { tweetLength } from "../content/length";
 import type { drafts } from "../db/schema";
 import { draftParts } from "../content/thread";
 import { LOOKS } from "../formats";
+import { brandName } from "../brands";
 
 let _api: Api | null = null;
 export function tg() {
@@ -53,7 +54,7 @@ export function draftCaption(d: typeof drafts.$inferSelect, extra?: string) {
   const [text = "", ...thread] = draftParts(d);
   const s = v?.scores;
   const lines = [
-    `<b>Draft #${d.id}</b> · ${esc(d.pillar ?? "")} · <i>${esc(d.format ?? "")}</i>${d.look ? ` · ${LOOKS[d.look].name}` : ""}${thread.length ? ` · 🧵 ${thread.length + 1} posts` : ""}${isDryRun() ? " · DRY RUN" : ""}`,
+    `<b>Draft #${d.id}</b> · ${d.brand === "tech" ? esc(d.pillar ?? "") : `<b>${esc(brandName(d.brand))}</b>`} · <i>${esc(d.format ?? "")}</i>${d.look ? ` · ${LOOKS[d.look].name}` : ""}${thread.length ? ` · 🧵 ${thread.length + 1} posts` : ""}${isDryRun() ? " · DRY RUN" : ""}`,
     "",
     esc(text) + (thread.length ? "\n" : ""),
     "",
@@ -102,7 +103,7 @@ export async function sendDraftCard(d: typeof drafts.$inferSelect, extra?: strin
 
 // Never cut an HTML string mid-tag/entity to fit Telegram's photo caption limit.
 function photoCaption(d: typeof drafts.$inferSelect, caption: string) {
-  return caption.length <= 1024 ? caption : `<b>Draft #${d.id}</b> · Variant ${d.chosen + 1}\nFull draft details below.`;
+  return caption.length <= 1024 ? caption : `<b>Draft #${d.id}</b>${d.brand === "tech" ? "" : ` · <b>${esc(brandName(d.brand))}</b>`} · Variant ${d.chosen + 1}\nFull draft details below.`;
 }
 
 /** A variant change must replace the media as well as the text. */

@@ -2,13 +2,14 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { resumeHook } from "workflow/api";
 import { FatalError } from "workflow";
 import { db, schema } from "../db";
-import { publish, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
+import { publish, publishSide, copySide, notReady, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
 import { embedText } from "../llm";
 import { fitsTweet } from "../content/length";
 import { log } from "../log";
 import { canReviewDraft } from "../draft-status";
 import { draftParts, splitThread, joinThread } from "../content/thread";
 import { getSettings } from "../settings";
+import { brandName, SERVICE_NAMES, type Service } from "../brands";
 
 /** What the approval hook of a running daily-post workflow receives. Shared by Telegram + dashboard. */
 export type Decision =
@@ -37,6 +38,10 @@ export async function decide(draftId: number, decision: Decision): Promise<strin
   if (decision.action === "approve" && (await getSettings()).paused) return "Posting is paused. Resume before approving.";
   const picked = d.variants[d.chosen];
   if (decision.action === "approve" && picked?.asset?.kind === "reel" && !picked.videoUrl) return "This reel's video didn't render. Tap a 🔁 button to make a new one.";
+  if (decision.action === "approve") {
+    const blocked = await notReady(d.brand, !!picked?.videoUrl);
+    if (blocked) return blocked;
+  }
   if (decision.action === "approve" && decision.variant !== undefined) {
     if (!Number.isInteger(decision.variant) || !d.variants[decision.variant]) return "Variant not found.";
     await db().update(schema.drafts).set({ chosen: decision.variant, editedText: null, updatedAt: new Date() }).where(eq(schema.drafts.id, draftId));
@@ -104,13 +109,16 @@ export async function publishDraft(draftId: number): Promise<number | null> {
   if (!text || ![text, ...thread].every(fitsTweet)) throw new Error("Every post must be non-empty and fit within 280 characters.");
   // A reel without its video is just a caption with no point.
   if (v?.asset?.kind === "reel" && !v.videoUrl) throw new Error("This reel's video didn't render. Tap a 🔁 button to make a new one.");
+  const blocked = await notReady(d.brand, !!v?.videoUrl);
+  if (blocked) throw new Error(blocked);
   const [claimed] = await db().update(schema.drafts).set({ status: "posting", updatedAt: new Date() })
     .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
     .returning({ id: schema.drafts.id });
   if (!claimed) return null;
-  let result: Awaited<ReturnType<typeof publish>>;
+  const content = { text, thread, imageUrl: v?.assetUrl ?? null, videoUrl: v?.videoUrl ?? null, selfReply: v?.selfReply ?? null };
+  let result: Awaited<ReturnType<typeof publish>> & { link?: string | null; service?: Service | null };
   try {
-    result = await publish({ text, thread, imageUrl: v?.assetUrl ?? null, videoUrl: v?.videoUrl ?? null, selfReply: v?.selfReply ?? null });
+    result = d.brand === "tech" ? await publish(content) : await publishSide(d.brand, content);
   } catch (e) {
     // The provider rejected it, so nothing was posted: safe to allow another attempt.
     await setDraftStatus(draftId, "pending", e instanceof Error ? e.message : String(e));
@@ -121,6 +129,8 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     .insert(schema.posts)
     .values({
       draftId,
+      brand: d.brand,
+      link: result.link ?? null,
       provider: result.provider,
       tweetId: result.tweetId,
       replyTweetId: result.replyTweetId,
@@ -134,6 +144,14 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     .returning();
   await setDraftStatus(draftId, "posted");
   // Last, and best effort: the X post is already recorded, so a retry can't repeat it.
+  if (d.brand !== "tech") {
+    const copies = await copySide(d.brand, content, result.service ?? null);
+    if (copies.length) {
+      const { notify } = await import("../telegram/send");
+      await notify(copies.map((c) => (c.error ? `⚠️ ${brandName(d.brand)} #${post.id}: ${SERVICE_NAMES[c.service]} failed: ${c.error.slice(0, 200)}` : `✅ ${brandName(d.brand)} #${post.id} also went to ${SERVICE_NAMES[c.service]}.`)).join("\n").replace(/[<>&]/g, ""));
+    }
+    return post.id;
+  }
   const { crossPostThreads, crossPostInstagram } = await getSettings();
   if (crossPostInstagram && v?.videoUrl) {
     const r = await crossPostToInstagram({ text, videoUrl: v.videoUrl });
@@ -162,7 +180,8 @@ export async function deletePost(postId: number) {
   if (!p) return "Post not found.";
   const how = await unpublish(p);
   await db().update(schema.posts).set({ deleted: true }).where(eq(schema.posts.id, postId));
-  if (how === "deleted") return "Deleted from X.";
+  if (how === "deleted") return p.brand === "tech" ? "Deleted from X." : "Deleted.";
+  if (p.brand !== "tech") return `Marked as deleted here. Delete it yourself on each network it went to${p.link ? `: ${p.link}` : "."}`;
   const url = postUrl(p.tweetId);
   return url
     ? `Marked as deleted here. Delete it on X yourself: ${url} (⋯ → Delete). Only the paid X API can delete for you.`

@@ -82,6 +82,17 @@ Icons: [Phosphor](https://phosphoricons.com), MIT. `ffmpeg-static` (GPL) encodes
 
 So the content aims for saves, shares and replies, and the gates reject anything that reads as rage-bait.
 
+### Accounts
+
+The app can post for several accounts, one audience each (`lib/brands.ts`). **Tech & News** is the main one: everything on the Settings page is
+about it. **Desi Comedy** only makes skits (Pixel story, 3D sets or 3D actors), from its own list of situations, without news or research.
+
+- Connect one on Dashboard > Accounts: pick its Buffer channels (X, Threads, Instagram, any of them), then turn on daily reels.
+- A draft can only go to the channels picked for its account. Until there is one, `/reel` still makes previews, and approving says it isn't connected.
+- The main account's Threads channel is remembered the first time it's found, and if there are several to choose from, nothing is posted to Threads until you pick.
+- Buffer's free plan holds 3 channels. For more, connect the other account in a second Buffer account and set `BUFFER_API_KEY_COMEDY`.
+- `/reel` and `/story` ask which account first. `/accounts` shows what's connected, and `/stats` splits the numbers by account.
+
 ### Pick a style
 
 `/reel` asks which style to use before it starts; the dashboard's New draft has the same choice. Settings > Reel style is used for the

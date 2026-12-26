@@ -5,6 +5,7 @@ import { getDraft, draftParts } from "../actions/drafts";
 import { getBotState, setBotState } from "../actions/onboarding";
 import { publisherMode, composeIntentUrl, postUrl } from "../publisher";
 import { isDryRun, optionalEnv } from "../env";
+import { brandName } from "../brands";
 import { notify, tg, ownerChatId } from "./send";
 
 async function postLink(tweetId: string | null) {
@@ -22,6 +23,10 @@ export async function announcePosted(postId: number) {
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
   if (!p) return;
   if (p.provider === "manual" && !isDryRun()) return handoffPost(p);
+  if (p.brand !== "tech") {
+    await notify(`🟢 ${brandName(p.brand).replace("&", "&amp;")}: posted${isDryRun() ? " (dry run)" : ""}.\n${p.link ?? (isDryRun() ? "" : "Buffer is still sending it; I'll grab the link.")}`, new InlineKeyboard().text("🗑 Delete", `del:${postId}`));
+    return;
+  }
   const link = await postLink(p.tweetId);
   const via = p.provider === "buffer" ? " via Buffer" : "";
   await notify(

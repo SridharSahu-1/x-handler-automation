@@ -18,6 +18,7 @@ import { planDay, slotsForDay, dayKey, type Role } from "@/lib/growth/times";
 import { fmtLocal } from "@/lib/time";
 import { isDryRun } from "@/lib/env";
 import { log } from "@/lib/log";
+import { brandName, brandSettings, SIDE_BRANDS, type Brand } from "@/lib/brands";
 
 /** Time to research, draft and review a post before it goes out. */
 const DRAFT_LEAD_MS = 2 * 36e5;
@@ -27,18 +28,29 @@ export async function planDayStep() {
   const s = await getSettings();
   if (s.paused) return [];
   const slots = await planDay(s);
+  // After the main account's, so the others keep clear of its times. One going wrong must not cost the day.
+  for (const b of SIDE_BRANDS) {
+    try {
+      slots.push(...(await planDay(s, new Date(), b)));
+    } catch (e) {
+      await log("plan", `no plan for ${b}: ${e instanceof Error ? e.message : e}`, { level: "error" });
+    }
+  }
+  slots.sort((x, y) => x.slotAt.getTime() - y.slotAt.getTime());
   return slots.filter((x) => x.status === "planned").map((x) => ({ id: x.id, draftAt: new Date(x.slotAt.getTime() - DRAFT_LEAD_MS).toISOString() }));
 }
 
 /** Starts a slot's post. Claimed first, so a retry or a second planner can't start it twice. */
 export async function startSlotStep(slotId: number) {
   "use step";
-  if ((await getSettings()).paused) return null;
+  const s = await getSettings();
+  if (s.paused) return null;
   const [slot] = await db().update(schema.postSlots).set({ status: "started" }).where(and(eq(schema.postSlots.id, slotId), eq(schema.postSlots.status, "planned"))).returning();
   if (!slot) return null;
+  if (slot.brand !== "tech" && !brandSettings(s, slot.brand).on) return null; // switched off since the morning
   // Imported here: daily-post imports these steps.
   const { dailyPost } = await import("./daily-post");
-  const run = await start(dailyPost, [{ slot: slot.slotAt.toISOString(), role: slot.role as Role, slotId: slot.id }]);
+  const run = await start(dailyPost, [{ slot: slot.slotAt.toISOString(), role: slot.role as Role, slotId: slot.id, ...(slot.brand === "tech" ? {} : { brand: slot.brand }) }]);
   await db().update(schema.postSlots).set({ runId: run.runId }).where(eq(schema.postSlots.id, slotId));
   return run.runId;
 }
@@ -63,9 +75,9 @@ export async function timingStep(manual: boolean, slotIso?: string) {
   return { slot: new Date(slot).toISOString(), deadline: new Date(slot).toISOString(), threshold: s.autoPostThreshold, tz: s.timezone };
 }
 
-export async function planStep(forceTopic?: string, format?: Format, role?: Role): Promise<TopicPlan> {
+export async function planStep(forceTopic?: string, format?: Format, role?: Role, brand?: Brand): Promise<TopicPlan> {
   "use step";
-  return planTopic({ forceTopic, format, role });
+  return planTopic({ forceTopic, format, role, brand });
 }
 
 /** Free-tier limits clear within minutes: wait them out instead of burning retries back to back. */
@@ -200,8 +212,9 @@ export async function publishStep(draftId: number) {
   return publishDraft(draftId);
 }
 
-export async function publisherModeStep() {
+export async function publisherModeStep(brand?: Brand) {
   "use step";
+  if (brand && brand !== "tech") return "buffer" as const;
   return publisherMode();
 }
 
@@ -214,11 +227,14 @@ export async function announcePostedStep(postId: number) {
 export async function resolveTweetStep(postId: number) {
   "use step";
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
-  if (!p || p.provider !== "buffer" || p.tweetId || !p.externalId) return;
-  const r = await resolveTweetId(p.externalId);
+  if (!p || p.provider !== "buffer" || p.tweetId || p.link || !p.externalId) return;
+  const r = await resolveTweetId(p.externalId, p.brand);
   if (r.tweetId) {
     await db().update(schema.posts).set({ tweetId: r.tweetId }).where(eq(schema.posts.id, postId));
     await notify(`🔗 Post #${postId} is live: ${postUrl(r.tweetId)}`);
+  } else if (r.link && p.brand !== "tech") {
+    await db().update(schema.posts).set({ link: r.link }).where(eq(schema.posts.id, postId));
+    await notify(`🔗 ${brandName(p.brand)} #${postId} is live: ${r.link}`);
   } else if (r.failed) {
     await notify(`⚠️ Buffer couldn't publish post #${postId}: ${r.failed}`);
   }
@@ -248,7 +264,7 @@ export async function metricsStep(postId: number, checkpoint: "1h" | "6h" | "24h
     full ? `🗨 ${m.quotes} · 🔖 ${m.bookmarks} · 👤 ${m.profileClicks}` : "",
   ].filter(Boolean);
   await notify(
-    `📊 <b>${checkpoint}</b> · post #${postId}\n${parts.join(" · ")}\nscore ${score.toFixed(4)}${m.replies ? "\n→ go reply to the comments" : ""}`,
+    `📊 <b>${checkpoint}</b> · ${p.brand === "tech" ? "" : `${brandName(p.brand)} · `}post #${postId}\n${parts.join(" · ")}\nscore ${score.toFixed(4)}${m.replies ? "\n→ go reply to the comments" : ""}`,
     checkpoint === "1h" ? new InlineKeyboard().text("🗑 Delete", `del:${postId}`) : undefined,
   );
   return score;
@@ -274,11 +290,12 @@ export async function askRatingStep(postId: number) {
 export async function liveWindowStep(postId: number) {
   "use step";
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
-  if (!p || p.deleted || isDryRun()) return;
+  // The advice is about X; the other accounts may not even be there.
+  if (!p || p.deleted || p.brand !== "tech" || isDryRun()) return;
   const kb = new InlineKeyboard();
   const url = postUrl(p.tweetId);
   const { timezone } = await getSettings();
-  const next = (await slotsForDay(dayKey(timezone))).find((x) => x.slotAt.getTime() > Date.now() + 30 * 6e4);
+  const next = (await slotsForDay(dayKey(timezone), "tech")).find((x) => x.slotAt.getTime() > Date.now() + 30 * 6e4);
   if (url) kb.url("👀 Open your post", url);
   await notify(
     [

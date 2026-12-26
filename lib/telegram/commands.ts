@@ -7,6 +7,7 @@ export const MENU = [
   { command: "new", description: "Draft a post now" },
   { command: "meme", description: "An Indian meme" },
   { command: "thread", description: "Draft a thread about a topic" },
+  { command: "accounts", description: "Your accounts and what's connected" },
   { command: "plan", description: "Today's posts and times" },
   { command: "today", description: "Today's growth plan" },
   { command: "recap", description: "How today went" },

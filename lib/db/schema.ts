@@ -1,3 +1,4 @@
+import type { Brand } from "../brands";
 import type { Look } from "../formats";
 import type { Direction } from "../video/pixel/board";
 import {
@@ -126,6 +127,8 @@ export const trends = pgTable(
 
 export const drafts = pgTable("drafts", {
   id: serial("id").primaryKey(),
+  /** Which account it is for (lib/brands.ts). */
+  brand: text("brand").$type<Brand>().notNull().default("tech"),
   status: text("status").notNull().default("generating"),
   // Whether this draft may draw on the author's own work experience (see settings.personalShare).
   personal: boolean("personal").notNull().default(false),
@@ -153,6 +156,9 @@ export const drafts = pgTable("drafts", {
 
 export const posts = pgTable("posts", {
   id: serial("id").primaryKey(),
+  brand: text("brand").$type<Brand>().notNull().default("tech"),
+  /** Where it can be seen, when that isn't X (tweetId covers X). */
+  link: text("link"),
   draftId: integer("draft_id"),
   provider: text("provider").notNull().default("xapi"), // xapi | buffer | manual
   tweetId: text("tweet_id"), // null until known (buffer still sending, or manual and you haven't sent the link)
@@ -269,11 +275,12 @@ export const growthSnapshots = pgTable("growth_snapshots", {
   takenAt: timestamp("taken_at").defaultNow().notNull(),
 });
 
-/** The day's posting plan: one row per slot. The unique (day, idx) stops a repeated cron from posting twice. */
+/** The day's posting plan: one row per slot. The unique (brand, day, idx) stops a repeated cron from posting twice. */
 export const postSlots = pgTable(
   "post_slots",
   {
     id: serial("id").primaryKey(),
+    brand: text("brand").$type<Brand>().notNull().default("tech"),
     day: text("day").notNull(), // YYYY-MM-DD in your timezone
     idx: integer("idx").notNull(),
     role: text("role").notNull(), // news | mix | reel
@@ -283,7 +290,7 @@ export const postSlots = pgTable(
     draftId: integer("draft_id"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
-  (t) => [uniqueIndex("post_slots_day_idx").on(t.day, t.idx)],
+  (t) => [uniqueIndex("post_slots_brand_day_idx").on(t.brand, t.day, t.idx)],
 );
 
 /** Calls to rate-limited free APIs per hour, so the app stays under their caps. */
