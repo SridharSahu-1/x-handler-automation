@@ -48,12 +48,13 @@ export function hand(K: Kit, P: Person, x: number, y: number, a: number, s: numb
       K.l("M30 0Q38 -40 32 -60", P.skin2, 10);
       if (Q.k && pose !== "point") K.l("M-20 -60v8M2 -64v8M22 -60v8", P.skin2, 8); else if (pose !== "flat" && !Q.k) K.l("M-24 -34Q0 -20 24 -40", P.skin2, 6);
     }
-    if (P.bangles) { K.p("M-42 -8Q0 8 42 -8L42 14Q0 32 -42 14Z", P.a, { w: 9 }); K.p("M-44 14Q0 32 44 14L44 32Q0 50 -44 32Z", GOLD, { w: 9 }); }
+    if (P.bare) K.p("M-36 -4Q0 6 36 -4L37 34H-37Z", P.skin, flat);
+    else if (P.bangles) { K.p("M-42 -8Q0 8 42 -8L42 14Q0 32 -42 14Z", P.a, { w: 9 }); K.p("M-44 14Q0 32 44 14L44 32Q0 50 -44 32Z", GOLD, { w: 9 }); }
     else K.p("M-46 -4Q0 12 46 -4L48 34H-48Z", P.wear === "shirt" || P.wear === "open" ? P.c : P.c2, { w: 10 });
   });
 }
 
-/** Two bones. Returns where it ended and the angle of the lower one. */
+/** Two bones. Returns where it ended, its elbow and the angle of the lower one. */
 function limb(K: Kit, ax: number, ay: number, tx: number, ty: number, l1: number, l2: number, bend: number, w: number, col: string, shade?: string) {
   let hx = tx, hy = ty, dx = hx - ax, dy = hy - ay, d = Math.hypot(dx, dy) || 1;
   const m = (l1 + l2) * 0.995;
@@ -62,11 +63,44 @@ function limb(K: Kit, ax: number, ay: number, tx: number, ty: number, l1: number
   const p = `M${n1(ax)} ${n1(ay)}Q${n1(mix(ax, ex, 0.85))} ${n1(mix(ay, ey, 0.85))} ${n1(ex)} ${n1(ey)}L${n1(hx)} ${n1(hy)}`;
   K.l(p, INK, w + 12); K.l(p, col, w);
   if (shade) { K.l(`M${n1(ax + w * 0.2)} ${n1(ay + w * 0.1)}L${n1(ex + w * 0.2)} ${n1(ey + w * 0.16)}L${n1(hx + w * 0.1)} ${n1(hy + w * 0.2)}`, shade, w * 0.36); K.l(`M${n1(ex - w * 0.3)} ${n1(ey - w * 0.1)}q${n1(w * 0.3)} ${n1(w * 0.12)} ${n1(w * 0.5)} ${n1(-w * 0.05)}`, shade, 7); }
-  return { x: hx, y: hy, a: Math.atan2(hy - ey, hx - ex) * 57.3 + 90 };
+  return { x: hx, y: hy, ex, ey, a: Math.atan2(hy - ey, hx - ex) * 57.3 + 90 };
+}
+
+const INKED = "#34506a";
+/** What is drawn on a bare forearm, along a line of 100 from the elbow to the wrist; `r` is half its width. */
+function tattoo(K: Kit, kind: NonNullable<Person["tattoo"]>, r: number) {
+  const across = (y: number, w: number, c = INKED) => K.l(`M${-r} ${y}Q0 ${y + 5} ${r} ${y}`, c, w, { cap: "butt" });
+  const rose = (y: number, k: number) => {
+    K.l(`M0 ${y + 8 * k}Q${5 * k} ${y + 24 * k} ${-2 * k} ${y + 40 * k}`, "#3f6b4a", 3.4 * k);
+    for (const d of [-1, 1]) K.p(`M0 ${y + 22 * k}q${d * 5 * k} ${-10 * k} ${d * 15 * k} ${-7 * k}q${-d * 3 * k} ${10 * k} ${-d * 15 * k} ${7 * k}Z`, "#4f8259", flat);
+    K.p(el(0, y, 13 * k, 12 * k), "#8d2434", flat); K.p(el(-2 * k, y - 2 * k, 9 * k, 8 * k), "#c63f50", flat); K.l(`M${-5 * k} ${y - 2 * k}q${5 * k} ${-7 * k} ${9 * k} 0q${-3 * k} ${7 * k} ${-8 * k} ${4 * k}`, "#7a1b2a", 2.4 * k);
+  };
+  if (kind === "rose") rose(38, 1);
+  else if (kind === "band") { across(24, 9); across(37, 3.5); for (const x of [-0.5, 0, 0.5]) K.p(`M${x * r - 5} 46h10l-5 11Z`, INKED, flat); across(63, 3.5); }
+  else {
+    across(16, 6); for (const x of [-0.6, 0, 0.6]) K.p(el(x * r, 25, 2.6), INKED, flat);
+    rose(38, 0.74); for (const d of [-1, 1]) { K.l(`M${d * r * 0.95} 30q${-d * 8} 8 ${-d * 1} 17t${-d * 4} 16`, INKED, 3.6); K.l(`M${d * r * 0.7} 54l${-d * 7} 8`, INKED, 3); }
+    K.p(`M${-r} 74Q${-r * 0.5} 66 0 74T${r} 74V83Q${r * 0.5} 77 0 83T${-r} 83Z`, INKED, flat); across(91, 5);
+  }
+}
+/** Skin from just under the elbow, with the tattoo on it. */
+function forearm(K: Kit, P: Person, ex: number, ey: number, hx: number, hy: number, r1: number, r2: number) {
+  const D = Math.hypot(hx - ex, hy - ey) || 1;
+  K.g(`translate(${n1(ex)} ${n1(ey)}) rotate(${n1(Math.atan2(hy - ey, hx - ex) * 57.3 - 90)})`, () => {
+    const at = 0.08 * D, arm = `M${n1(-r1 * 0.9)} ${n1(at)}Q${n1(-r1 * 0.96)} ${n1(D * 0.36)} ${n1(-r2 * 0.94)} ${n1(D)}H${n1(r2 * 0.94)}Q${n1(r1 * 0.96)} ${n1(D * 0.36)} ${n1(r1 * 0.9)} ${n1(at)}Z`;
+    K.p(arm, P.skin, flat);
+    K.clip(arm, () => {
+      const k = Math.max(D, r1 * 3.4) / 100;
+      if (P.tattoo) K.g(`scale(${k.toFixed(3)})`, () => tattoo(K, P.tattoo!, r1 / k));
+      K.p(`M${n1(r1 * 0.45)} 0L${n1(r2 * 0.4)} ${n1(D)}H${n1(r1 + 9)}V0Z`, P.skin2, { flat: true, op: 0.55 });
+    });
+    // The rolled cuff.
+    K.p(box(-r1 - 5, at - r1 * 0.3, 2 * r1 + 10, r1 * 0.56, r1 * 0.2), P.c2, { w: Math.max(4, r1 * 0.13) });
+  });
 }
 
 /** A sleeve that narrows to the wrist. `part` 1 is the upper arm, 2 the forearm, so hands can cross the body. */
-function sleeve(K: Kit, w: { sx: number; sy: number; ex: number; ey: number; hx: number; hy: number }, r: number[], col: string, shade: string, drape: string | undefined, part: 1 | 2) {
+function sleeve(K: Kit, w: { sx: number; sy: number; ex: number; ey: number; hx: number; hy: number }, r: number[], col: string, shade: string, drape: string | undefined, part: 1 | 2, P: Person) {
   const { sx, sy, ex, ey, hx, hy } = w;
   const seg = (ax: number, ay: number, ra: number, bx: number, by: number, rb: number) => {
     const d = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / d, ny = (bx - ax) / d, f = Math.round;
@@ -85,6 +119,7 @@ function sleeve(K: Kit, w: { sx: number; sy: number; ex: number; ey: number; hx:
       K.l(`M${n1(cx - uy * q)} ${n1(cy + ux * q)}L${n1(cx + uy * q)} ${n1(cy - ux * q)}`, GOLD, 15, { cap: "butt" });
     }
   }
+  if (P.bare) return forearm(K, P, ex, ey, hx, hy, r[1], r[2]);
   const d = Math.hypot(hx - ex, hy - ey) || 1, nx = -(hy - ey) / d, ny = (hx - ex) / d, q = ny > 0 ? 1 : -1;
   K.l(`M${n1(ex + nx * q * r[1] * 0.5)} ${n1(ey + ny * q * r[1] * 0.5)}L${n1(hx + nx * q * r[2] * 0.5)} ${n1(hy + ny * q * r[2] * 0.5)}`, shade, r[2] * 0.6);
   K.l(`M${n1(mix(ex, sx, 0.2) - r[1] * 0.5)} ${n1(mix(ey, sy, 0.2))}q${n1(r[1] * 0.5)} ${n1(r[1] * 0.3)} ${n1(r[1])} 0`, shade, 6);
@@ -112,6 +147,8 @@ const FRONT: Record<Exclude<Person["cut"], "messy">, { d: string; shine: string[
   // Swept across from a side parting, with a strand left free by the ear.
   pony: { d: "M-276 30Q-322 -200 -200 -312Q-90 -392 20 -374Q140 -384 214 -304Q316 -200 276 30Q262 -80 214 -140Q150 -180 80 -210Q-20 -250 -84 -292Q-110 -214 -170 -164Q-252 -96 -276 30Z", shine: ["M-60 -330Q90 -326 214 -190", "M-100 -320Q-200 -262 -240 -130", "M-20 -300Q110 -270 236 -130"] },
   waves: { d: "M-282 90Q-336 -190 -214 -322Q-100 -410 30 -388Q160 -396 230 -310Q330 -190 284 90Q288 -40 250 -120Q196 -150 150 -200Q100 -262 70 -300Q10 -210 -90 -166Q-190 -128 -244 -60Q-280 10 -282 90Z", shine: ["M60 -340Q-60 -230 -210 -160", "M90 -330Q210 -262 254 -110", "M20 -350Q-130 -290 -240 -140"] },
+  // Chin length, swept over from a deep side parting.
+  bob: { d: "M-286 60Q-338 -190 -222 -318Q-110 -408 40 -388Q190 -388 250 -290Q326 -180 286 60Q282 -60 236 -140Q190 -170 158 -226Q136 -262 128 -300Q60 -170 -70 -120Q-180 -84 -236 -30Q-276 0 -286 60Z", shine: ["M120 -330Q20 -210 -150 -150", "M150 -330Q236 -250 266 -110", "M80 -350Q-60 -250 -220 -120"] },
   spiky: { d: "M-280 -10Q-312 -170 -264 -262L-278 -352L-196 -346L-160 -436L-66 -390L10 -470L76 -396L176 -440L198 -350L284 -346L274 -246Q314 -160 280 -10Q268 -90 250 -142Q160 -206 0 -210Q-160 -206 -250 -142Q-268 -90 -280 -10Z", shine: ["M-180 -330L-140 -260", "M-50 -372L-26 -280", "M70 -372L86 -280", "M184 -330L180 -250"] },
   side: { d: "M-280 0Q-322 -190 -244 -300Q-150 -412 40 -398Q232 -392 290 -262Q322 -130 280 0Q272 -76 256 -140Q196 -176 150 -240Q20 -186 -110 -206Q-190 -196 -250 -130Q-270 -70 -280 0Z", shine: ["M150 -250Q10 -330 -160 -296", "M150 -280Q30 -372 -110 -346", "M190 -280Q244 -240 266 -160"] },
   thin: { d: "M-282 20Q-318 -120 -262 -222Q-200 -304 -96 -330Q0 -352 100 -330Q206 -304 264 -222Q318 -120 282 20Q264 -60 244 -126Q196 -218 90 -262Q0 -284 -90 -262Q-196 -218 -244 -126Q-264 -60 -282 20Z", shine: ["M-120 -306Q0 -336 120 -300", "M-262 -150Q-240 -200 -200 -236"] },
@@ -124,12 +161,13 @@ export function head(K: Kit, P: Person, x: number, y: number, s: number, e0: Fac
   K.g(`rotate(${n1(e.tilt)} ${n1(X(0))} ${n1(Y(260))})`, () => {
     const hx = T * 14, bk = -T * 34, fx = T * 62, fy = V * 34; // hair, back of the head, features
     if (bun) { K.p(el(X(150 - T * 120), Y(-300 + V * 10), 150 * s, 135 * s), P.hair); K.l(D("M70 -360Q150 -420 235 -350", -T * 120), P.hair2, 14 * s); K.l(D("M90 -320Q160 -370 225 -290", -T * 120), P.hair2, 9 * s); K.p(D("M-280 -60Q-316 190 -200 300L200 300Q316 190 280 -60Z", bk), P.hair); }
-    else K.p(D(P.sex === "female" ? "M-284 -60Q-306 120 -230 210L230 210Q306 120 284 -60Z" : messy ? "M-285 -60Q-300 90 -240 150L240 150Q300 90 285 -60Z" : "M-282 -60Q-292 40 -240 90L240 90Q292 40 282 -60Z", bk), P.hair);
+    else K.p(D(P.cut === "bob" ? "M-290 -80Q-352 120 -300 296Q-232 306 -170 250L170 250Q232 306 300 296Q352 120 290 -80Z" : P.sex === "female" ? "M-284 -60Q-306 120 -230 210L230 210Q306 120 284 -60Z" : messy ? "M-285 -60Q-300 90 -240 150L240 150Q300 90 285 -60Z" : "M-282 -60Q-292 40 -240 90L240 90Q292 40 282 -60Z", bk), P.hair);
     for (const d of [-1, 1]) {
       const w = 1 - Math.max(0, d * T) * 0.9;
       if (w <= 0.25) continue;
       K.p(el(X(d * 260 - T * 30), Y(34 + V * -8), 44 * s * w, 62 * s), P.skin2); K.l(D(`M${d * 262} 12Q${d * 276} 34 ${d * 258} 58`, -T * 30), P.line, 7 * s);
-      if (P.ear) K.p(el(X(d * 264 - T * 30), Y(108), 22 * s * w, 27 * s), GOLD, { w: 5 });
+      if (P.ear === "hoop") { K.l(el(X(d * 266 - T * 30), Y(136), 30 * s * w, 36 * s), INK, 17 * s); K.l(el(X(d * 266 - T * 30), Y(136), 30 * s * w, 36 * s), GOLD, 9 * s); }
+      else if (P.ear) K.p(el(X(d * 264 - T * 30), Y(108), 22 * s * w, 27 * s), GOLD, { w: 5 });
       if (P.ear === "jhumka") { const sw = Math.sin(K.now * 3 + d) * 7 - e.tilt; K.p(D(`M${d * 264 - 32} 172Q${d * 264} 112 ${d * 264 + 32} 172Z`, -T * 30 + sw), GOLD, { w: 5 }); for (const q of [-22, 0, 22]) K.p(el(X(d * 264 + q - T * 30 + sw), Y(180), 8 * s), P.a, flat); }
     }
     const pf = e.puff * 26, dr = e.op * 26, face = D(`M-262 -90Q${-276 - pf} 100 ${-196 - pf} ${206 + dr * 0.5}Q-96 ${308 + dr} ${T * 40} ${308 + dr}Q96 ${308 + dr} ${196 + pf} ${206 + dr * 0.5}Q${276 + pf} 100 262 -90Q250 -300 0 -300Q-250 -300 -262 -90Z`);
@@ -141,6 +179,12 @@ export function head(K: Kit, P: Person, x: number, y: number, s: number, e0: Fac
       K.p(D(T >= 0 ? "M-300 -200L-190 -60Q-226 120 -150 330L-300 330Z" : "M300 -200L190 -60Q226 120 150 330L300 330Z"), P.skin2, { flat: true, op: 0.5 });
       if (P.stubble) K.p(D(`M-290 40Q-236 150 -170 138Q-90 118 0 116Q90 118 170 138Q236 150 290 40L300 400L-300 400Z`, fx * 0.4, fy * 0.5), P.hair, { flat: true, op: 0.3 });
       K.p(D("M320 20L320 340L-60 340Z"), "#ffd9a0", { flat: true, op: 0.3 });
+      if (P.beard) {
+        const b = fx * 0.75, q = my + 4;
+        K.p(D(`M-300 -20Q-250 60 -222 124Q-190 172 ${b - 112} ${q - 34}Q${b - 60} ${q - 62} ${b} ${q - 50}Q${b + 60} ${q - 62} ${b + 112} ${q - 34}Q190 172 222 124Q250 60 300 -20L300 420L-300 420Z`), P.hair, flat);
+        K.p(D(`M${mx - 72} ${q - 16}Q${mx} ${q - 34} ${mx + 72} ${q - 16}Q${mx + 60} ${q + 30 + dr} ${mx} ${q + 32 + dr}Q${mx - 60} ${q + 30 + dr} ${mx - 72} ${q - 16}Z`), P.skin2, flat);
+        for (const d of [-1, 1]) K.l(D(`M${b + d * 150} 200Q${b + d * 120} 252 ${b + d * 70} 276`), P.hair2, 7 * s);
+      }
       if (e.blush > 0) for (const d of [-1, 1]) { K.p(el(X(d * 160 + fx), Y(112 + fy), 58 * s, 30 * s), "#d9645f", { flat: true, op: 0.42 * e.blush }); for (const q of [-22, 0, 22]) K.l(D(`M${d * 160 + q + 6} 100L${d * 160 + q - 6} 122`, fx, fy), "#b9483f", 6 * s, { op: e.blush }); }
       for (const d of [-1, 1]) eye(d);
       // Tears run down the cheeks.
@@ -206,7 +250,7 @@ export function head(K: Kit, P: Person, x: number, y: number, s: number, e0: Fac
       K.p(D(f.d, hx), P.hair);
       if (bun) K.l(D("M0 -346L0 -292", hx), grey ? P.hair2 : "#a8423c", 12 * s);
       f.shine.forEach((q, i) => K.l(D(q, hx), P.hair2, (i < 2 ? 13 : 8) * s));
-      if (P.sex === "female") K.p(D("M-262 -40Q-300 60 -262 130Q-268 60 -246 -20Z", hx - T * 12), P.hair, { w: 4 });
+      if (P.sex === "female") { K.p(D("M-262 -40Q-300 60 -262 130Q-268 60 -246 -20Z", hx - T * 12), P.hair, { w: 4 }); if (P.cut === "bob") for (const d of [-1, 1]) { K.p(D(`M${d * 250} -70Q${d * 330} 90 ${d * 292} 268Q${d * 238} 262 ${d * 214} 226Q${d * 262} 100 ${d * 236} -40Z`, hx - T * 12), P.hair, { w: 5 }); K.l(D(`M${d * 278} 0Q${d * 298} 120 ${d * 268} 236`, hx - T * 12), P.hair2, 13 * s); } }
       if (P.cut === "pony") { K.p(D("M262 -30Q306 90 270 210Q262 90 244 -10Z", hx - T * 12), P.hair, { w: 4 }); K.p(el(X(150 - T * 130), Y(-352 + V * 10), 44 * s, 34 * s), P.a, { w: 5 }); }
     }
     K.l(D(bun ? "M150 -330Q262 -270 290 -90" : "M190 -372Q300 -310 316 -160", hx + (messy || bun ? 0 : -18)), K.rim, 10 * s, { op: P.cut === "thin" || P.cut === "spiky" ? 0 : 0.85 });
@@ -258,6 +302,26 @@ export function bust(K: Kit, P: Person, x: number, y: number, s: number, e0: Fac
     // The dupatta: over both shoulders, one end longer.
     K.p(D(`M-160 ${326 - sh}Q-330 ${380 - sh} -330 ${540 - sh}L-300 1500L-170 1500Q-230 760 -150 ${430 - sh}Z`), P.a); K.p(D(`M160 ${326 - sh}Q330 ${380 - sh} 330 ${540 - sh}L320 1500L190 1500Q236 760 150 ${430 - sh}Z`), P.a);
     for (const q of [-1, 1]) { K.l(D(`M${q * 200} ${420 - sh}Q${q * 262} 760 ${q * 232} 1480`), P.a2, 8 * s); K.l(D(`M${q * 262} ${440 - sh}Q${q * 300} 760 ${q * 276} 1480`), P.a2, 7 * s); for (const b of [620, 780, 940, 1100]) K.p(el(X(q * (250 + (b % 3) * 8)), Y(b), 10 * s), GOLD, flat); }
+  } else if (P.wear === "leather") {
+    // An open biker jacket over a plain top.
+    K.p(D(`M200 ${345 - sh}Q${360 * wide} ${380 - sh} ${400 * wide} ${560 - sh}L${390 * wide} 1500L240 1500Q296 700 200 ${345 - sh}Z`), col2, flat);
+    K.p(D(`M-128 ${334 - sh}Q-150 700 -170 1500L170 1500Q150 700 128 ${334 - sh}Z`), P.a); K.p(D(`M60 ${470 - sh}Q90 800 96 1500L170 1500Q150 700 128 ${334 - sh}Z`), P.a2, flat);
+    neck(470); K.l(D(`M-120 ${372 - sh}Q0 486 120 ${372 - sh}`), P.a2, 13 * s);
+    K.l(D(`M-92 ${364 - sh}Q-40 580 0 600Q40 580 92 ${364 - sh}`), GOLD, 6 * s); K.p(el(X(0), Y(606), 14 * s), GOLD, { w: 4 });
+    for (const q of [-1, 1]) {
+      K.l(D(`M${q * 148} 700Q${q * 160} 1000 ${q * 172} 1500`), "#a9aab5", 8 * s, { cap: "butt" });
+      K.p(D(`M${q * 104} ${312 - sh}L${q * 176} ${330 - sh}L${q * 262} ${470 - sh}L${q * 206} ${520 - sh}L${q * 232} ${570 - sh}L${q * 140} 730Q${q * 132} ${520 - sh} ${q * 104} ${312 - sh}Z`), col, { w: 7 });
+      K.l(D(`M${q * 130} ${350 - sh}L${q * 222} ${476 - sh}M${q * 208} ${574 - sh}L${q * 156} 676`), "#6d6780", 7 * s);
+      K.p(el(X(q * 232), Y(476 - sh), 9 * s), "#c9cad3", flat);
+    }
+    K.l(D("M-330 620Q-300 760 -306 900"), "#6d6780", 9 * s); K.l(D("M-286 640Q-262 740 -266 820"), "#565168", 7 * s);
+  } else if (P.wear === "tee") {
+    // A loose band tee.
+    K.p(D(`M220 ${345 - sh}Q${360 * wide} ${380 - sh} ${400 * wide} ${560 - sh}L${390 * wide} 1500L240 1500Q296 700 220 ${345 - sh}Z`), col2, flat);
+    neck(476); K.l(D(`M-124 ${368 - sh}Q0 496 124 ${368 - sh}`), INK, 28 * s); K.l(D(`M-124 ${368 - sh}Q0 496 124 ${368 - sh}`), col2, 19 * s);
+    K.l(D(`M-98 ${322 - sh}Q0 ${398 - sh} 98 ${322 - sh}`), INK, 17 * s, { cap: "butt" });
+    K.p(D("M-20 600L70 600L26 700L92 700L-52 890L-14 760L-84 760Z"), P.a, { w: 6 }); K.l(D("M-150 940L150 940M-104 980L104 980"), P.a2, 13 * s, { cap: "butt" });
+    for (const q of ["M-240 660Q-200 760 -214 880", "M196 900Q160 980 170 1080"]) K.l(D(q), col2, 9 * s);
   } else {
     const inner = P.wear === "open" ? P.a : undefined;
     K.p(D(`M220 ${345 - sh}Q${360 * wide} ${380 - sh} ${400 * wide} ${560 - sh}L${390 * wide} 1500L240 1500Q296 700 220 ${345 - sh}Z`), col2, flat);
@@ -297,11 +361,11 @@ export function bust(K: Kit, P: Person, x: number, y: number, s: number, e0: Fac
   const slim = P.sex === "female", r = (slim ? [58, 46, 33] : [66, 54, 40]).map((v) => v * s * (wide < 1 ? 0.94 : 1));
   const drape = (d: number) => (saree && d > 0 ? P.a : undefined);
   for (const w of arms) {
-    sleeve(K, w, r, col, col2, drape(w.d), 1);
+    sleeve(K, w, r, col, col2, drape(w.d), 1, P);
     const c = P.wear === "kurti" ? undefined : (drape(w.d) ?? col);
     if (c) { K.p(el(w.sx - w.d * 30 * s, w.sy + 4 * s, r[0] * 0.98), c, flat); K.p(el(w.sx - w.d * 62 * s, w.sy + 34 * s, r[0] * 0.9), c, flat); }
   }
-  for (const w of arms) sleeve(K, w, r, col, col2, drape(w.d), 2);
+  for (const w of arms) sleeve(K, w, r, col, col2, drape(w.d), 2, P);
   for (const w of arms) {
     // The wrist trails behind the arm and catches up.
     const id = P.name + w.d, p = K.lag.get(id), now = K.now;
@@ -338,6 +402,7 @@ export function walker(K: Kit, P: Person, x: number, y: number, s: number, e: St
     const g = -Math.cos(TAU * (p - 0.05)) * o * go, tx = sx + f * (20 + (g > 0 ? 128 : 112) * g) * s, ty = sy + (56 + 306 - (g > 0 ? 74 * g : -30 * g)) * s, b = q?.k ?? 1;
     const w = limb(K, sx, sy + 56 * s, q ? mix(tx, q.x, b) : tx, q ? mix(ty, q.y, b) : ty, 160 * s, 160 * s, q?.bend ?? f, (P.sex === "female" ? 58 : 66) * s, dark ? P.c2 : P.c, dark ? undefined : P.c2);
     if (!dark && !saree) { K.p(el(sx - f * 13 * s, sy + 50 * s, 33 * s), P.c, flat); K.p(el(sx - f * 30 * s, sy + 66 * s, 30 * s), P.c, flat); }
+    if (P.bare) { const R = (P.sex === "female" ? 26 : 30) * s; forearm(K, P, w.ex, w.ey, w.x, w.y, R, R * 0.86); }
     hand(K, P, w.x, w.y, q?.a ?? w.a, s * 0.62, q?.pose ?? "fist", q?.flip ?? f);
   };
   if (!e.armOnly) {
@@ -349,7 +414,7 @@ export function walker(K: Kit, P: Person, x: number, y: number, s: number, e: St
       const hem = kurti ? 150 : 34, flare = kurti ? 24 : 0, swing = kurti ? wob(0.2) * 10 * go : 0;
       K.p(`M${n1(sx - f * 76 * s)} ${n1(sy)}Q${n1(sx - f * 104 * s)} ${n1(hy - 60 * s)} ${n1(x - f * (84 + flare - swing) * s)} ${n1(hy + hem * s)}H${n1(x + f * (88 + flare + swing) * s)}Q${n1(sx + f * 104 * s)} ${n1(hy - 80 * s)} ${n1(sx + f * 70 * s)} ${n1(sy)}Q${n1(sx)} ${n1(sy - 34 * s)} ${n1(sx - f * 76 * s)} ${n1(sy)}Z`, P.c);
       K.l(`M${n1(x - f * (84 + flare - swing) * s)} ${n1(hy + (hem - 14) * s)}H${n1(x + f * (86 + flare + swing) * s)}`, kurti ? GOLD : P.c2, (kurti ? 14 : 20) * s, { cap: "butt" });
-      if (P.wear === "open") K.p(`M${n1(sx + f * 40 * s)} ${n1(sy + 4 * s)}Q${n1(sx + f * 66 * s)} ${n1(hy - 80 * s)} ${n1(x + f * 50 * s)} ${n1(hy + 32 * s)}H${n1(x + f * 86 * s)}Q${n1(sx + f * 102 * s)} ${n1(hy - 80 * s)} ${n1(sx + f * 70 * s)} ${n1(sy)}Z`, P.a, { w: 5 });
+      if (P.wear === "open" || P.wear === "leather") K.p(`M${n1(sx + f * 40 * s)} ${n1(sy + 4 * s)}Q${n1(sx + f * 66 * s)} ${n1(hy - 80 * s)} ${n1(x + f * 50 * s)} ${n1(hy + 32 * s)}H${n1(x + f * 86 * s)}Q${n1(sx + f * 102 * s)} ${n1(hy - 80 * s)} ${n1(sx + f * 70 * s)} ${n1(sy)}Z`, P.a, { w: 5 });
       if (P.name === "Boss") K.p(`M${n1(sx + f * 60 * s)} ${n1(sy + 6 * s)}L${n1(sx + f * 92 * s)} ${n1(hy - 90 * s)}L${n1(sx + f * 66 * s)} ${n1(hy - 60 * s)}Z`, P.a, { w: 5 });
       if (kurti) K.l(`M${n1(sx + f * 56 * s)} ${n1(sy + 8 * s)}Q${n1(sx - f * 30 * s)} ${n1(sy + 60 * s)} ${n1(x - f * 104 * s)} ${n1(hy + 90 * s + wob(0.3) * 12 * s * go)}`, P.a, 34 * s);
       if (e.bag) K.l(`M${n1(sx - f * 30 * s)} ${n1(sy - 6 * s)}Q${n1(sx + f * 36 * s)} ${n1(sy + 70 * s)} ${n1(sx - f * 40 * s)} ${n1(sy + 180 * s)}`, "#7a4640", 22 * s);
@@ -364,4 +429,18 @@ export function walker(K: Kit, P: Person, x: number, y: number, s: number, e: St
     head(K, P, hx, hyy, s * 0.62, face);
   }
   if (!e.noNear) arm(e.near, 1, false);
+}
+
+/** A forearm held out across the picture, close enough to read the name on it. `name` draws the lettering around 0 0. */
+export function armUp(K: Kit, P: Person, u: number, name: (K: Kit) => void) {
+  const y = 1010 + Math.sin(u * 2.2) * 6;
+  K.g(`translate(${n1(540 - 700 * (1 - Math.min(1, u / 0.3)) ** 3)} ${n1(y)}) rotate(-13)`, () => {
+    K.p("M-900 -190Q-420 -262 40 -196Q330 -160 470 -138L470 132Q300 160 40 214Q-420 270 -900 200Z", P.skin, { w: 16 });
+    K.p("M-900 90Q-420 160 40 120Q330 88 470 60L470 132Q300 160 40 214Q-420 270 -900 200Z", P.skin2, { flat: true, op: 0.6 });
+    K.l("M-300 -176Q-60 -172 160 -142", "#f3bd96", 16, { op: 0.7 });
+    hand(K, P, 480, -4, 90, 3.1, "flat", -1);
+    K.p("M-1000 -300H-420Q-384 0 -420 300H-1000Z", P.c, { w: 16 }); K.p("M-470 -296H-396Q-360 0 -396 296H-470Q-434 0 -470 -296Z", P.c2, { w: 12 });
+    if (P.tattoo) for (const [x, w] of [[-330, 34], [-286, 12]]) K.l(`M${x} ${-188 + (x + 330) * 0.1}Q${x + 26} 10 ${x} 206`, INKED, w, { cap: "butt" });
+    K.g("translate(50 14)", () => { name(K); K.l("M-250 92Q-60 128 60 92T270 84", INKED, 12); K.g("translate(292 -34) rotate(12) scale(.62)", () => K.p("M0 40q-64 -54 -30 -84q24 -14 30 14q6 -28 30 -14q34 30 -30 84Z", "#b3303f", flat)); });
+  });
 }

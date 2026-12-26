@@ -152,6 +152,35 @@ export const PLACES = {
       K.l(`M860 ${y - 100}q90 -90 176 0`, INK, 26); K.l(`M860 ${y - 100}q90 -90 176 0`, STEEL2, 13); K.p(`M1040 ${y - 80}q70 -20 90 -74l26 12q-14 90 -110 116Z`, STEEL); K.p(`M850 ${y + 26}q-24 -130 98 -134q122 4 98 134Z`, STEEL); K.p(box(912, y - 126, 72, 24, 8), STEEL2); K.l(`M876 ${y - 10}q0 -60 40 -76`, "#c9d3cf", 12); steam(K, 1090, y - 130, t, 0.5);
     },
   },
+  studio: {
+    about: "tattoo studio at night: neon sign, framed designs, a black chair", sound: "night", rim: "#ff8fb0", lamp: [250, 330, 760, "#ff5d8f", 0.34],
+    room(K, night) {
+      K.p(box(-60, -60, W + 120, 1560), night ? "#3f3450" : "#6b5a78", flat); K.p(box(-60, 900, W + 120, 600), night ? "#33293f" : "#594a66", flat); K.l("M-60 900H1140", "#261e31", 10);
+      for (let y = 0; y < 900; y += 74) for (let x = ((y / 74) % 2) * 90 - 60; x < W; x += 180) K.l(`M${x} ${y}h120`, night ? "#4b3e5e" : "#7a6888", 6);
+      // Framed designs.
+      const frame = (x: number, y: number, w: number, h: number, fn: () => void) => { K.p(box(x, y, w, h, 6), WOOD2); K.p(box(x + 16, y + 16, w - 32, h - 32), CREAM, { w: 4 }); K.g(`translate(${x + w / 2} ${y + h / 2})`, fn); };
+      frame(470, 250, 170, 220, () => { K.p(el(0, -20, 36, 34), RED, { w: 5 }); K.l("M-16 -24q16 -22 30 0q-10 22 -26 12", "#7e2f35", 6); K.l("M0 14Q8 44 -4 74", GREEN, 9); });
+      frame(670, 200, 150, 190, () => K.p("M0 44q-52 -44 -24 -70q20 -12 24 12q4 -24 24 -12q28 26 -24 70Z", RED, { w: 5 }));
+      frame(850, 250, 180, 240, () => { K.p("M-10 -70L34 -70L10 -14H42L-28 74L-8 8H-42Z", GOLD, { w: 5 }); });
+      frame(670, 430, 150, 170, () => { K.p(el(0, 0, 40), "#5a7fae", { w: 5 }); K.p(el(16, -10, 32), CREAM, flat); });
+      // Mirror, shelf of inks.
+      K.p(box(856, 540, 180, 330, 80), GOLD); K.p(box(876, 560, 140, 290, 64), "#9fb4c9", { w: 5 }); K.l("M900 640L960 590M900 700L986 620", "#d9e6ee", 9);
+      K.p(box(40, 700, 380, 24), WOOD); [RED, "#5a7fae", GOLD, GREEN, "#8d3f6b", "#2a2730", CREAM].forEach((c, i) => { K.p(box(56 + i * 50, 634, 34, 66, 6), c, { w: 5 }); K.p(box(62 + i * 50, 618, 22, 18, 4), "#2a2730", { w: 4 }); });
+      planks(K, 1450, "#4a3a48", "#3a2d3a");
+      // The chair.
+      K.p(box(500, 1290, 60, 150), STEEL2); K.p(box(400, 1424, 260, 34, 12), STEEL2); K.p("M330 1180H720Q750 1180 750 1220V1290H330Q300 1290 300 1236Q300 1180 330 1180Z", "#2c2735"); K.p("M690 880Q720 840 790 856Q830 870 820 920L760 1210H660Z", "#38323f"); K.l("M716 900L690 1170", "#565064", 12); K.p(box(330, 1090, 230, 40, 18), "#38323f");
+    },
+    live(K, t) {
+      const on = Math.sin(t * 23) > -0.96 || t % 5 > 0.5, c = on ? "#ff7fa6" : "#7d4a63"; // the sign flickers now and then
+      if (on) K.glow(235, 330, 330, "#ff5d8f", 0.5);
+      for (const [w, q] of [[30, INK], [17, c], [6, on ? "#ffe3ec" : c]] as const) { K.l("M70 400H400", q, w * 0.6); K.l("M108 250V356M172 356V250L252 356V250M316 250V356M388 250L320 306L392 356", q, w * 0.72); }
+    },
+    front(K, y) {
+      K.p(box(-60, y, 1200, 50), "#3b3445"); K.l(`M-40 ${y + 12}H1120`, "#6d6380", 8); K.p(box(-60, y + 50, 1200, 900), "#2c2636"); for (const x of [40, 390, 740]) { K.p(box(x, y + 100, 310, 170, 10), "#3b3445", { w: 5 }); K.p(box(x + 120, y + 170, 70, 18, 8), STEEL, { w: 4 }); }
+      [RED, "#5a7fae", GOLD].forEach((c, i) => { K.p(box(90 + i * 54, y - 46, 40, 76, 8), c, { w: 5 }); K.p(box(98 + i * 54, y - 64, 24, 20, 5), "#1f1b26", { w: 4 }); });
+      K.g(`translate(930 ${y + 10}) rotate(-24)`, () => { K.p(box(-90, -20, 120, 40, 12), STEEL); K.p(box(-56, -52, 60, 34, 8), "#b3303f", { w: 5 }); K.p(box(30, -11, 60, 22, 6), DARK, { w: 5 }); K.l("M90 0H120", STEEL2, 7); });
+    },
+  },
   door: {
     about: "the front door of the family house in warm morning light", sound: "birds", rim: "#ffe3a6", lamp: [210, 560, 900, "#ffe7a8", 0.3],
     room(K, night) {

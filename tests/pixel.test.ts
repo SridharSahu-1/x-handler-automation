@@ -131,3 +131,24 @@ describe("a pixel draft", () => {
     expect(v.videoUrl).toBe(`https://blob/reel-${id}.mp4`);
   }, 90_000);
 });
+
+describe("midnight drama", () => {
+  const line3 = (who: 0 | 1, act: Direction["beats"][number]["act"]) => ({ who, act, feel: "sad" as const, react: "shock" as const, hit: 0.4, place: "studio" as const });
+  const ex: ReelSpec = { ...spec, hook: "Ek naam mitana hai.", narrator: "male", scenes: [scene("Rhea", "female", "Ex ka naam?"), scene("Vikram", "male", "Bas mita do.")], end: "Peeche mudke usi ko bolo.", endVoice: "female" };
+  const dir: Direction = { cast: ["vikram", "rhea"], apart: false, night: true, mood: "tense", walkIn: true, closing: "enter", guest: "zoya", arm: { line: 1, who: 0, text: "Zoya" }, screen: null, beats: [line3(0, "tell"), line3(1, "point"), line3(0, "me"), line3(1, "ask")] };
+  it("casts them only when a script names them", async () => {
+    const { castOne } = await import("@/lib/video/pixel/cast");
+    expect([castOne("Zoya", "female"), castOne("Rhea", "female"), castOne("Vikram", "male")]).toEqual(["zoya", "rhea", "vikram"]);
+    for (const n of ["Priya", "Neha", "Pooja", "Anjali", "Rohan", "Amit"]) for (const v of ["female", "male"] as const) expect(["zoya", "rhea", "vikram"]).not.toContain(castOne(n, v));
+  });
+  it("shows the name on the arm before the line, and brings the third one in at the end", async () => {
+    const { planShots, makeFilm } = await import("@/lib/video/pixel/board");
+    const p = planShots(ex, dir), arm = p.shots.find((s) => s.kind === "arm")!;
+    expect(p.lines[1][0]).toBeGreaterThanOrEqual(arm.to);
+    expect(p.shots.slice(-2).map((s) => s.kind)).toEqual(["enter", "guest"]);
+    for (let i = 1; i < p.shots.length; i++) expect(p.shots[i].from).toBeCloseTo(p.shots[i - 1].to, 5);
+    expect(planShots(ex, { ...dir, guest: undefined }).shots.at(-1)!.kind).toBe("stare");
+    const f = await makeFilm(ex, dir, null, { seed: 1 });
+    for (const s of f.shots) expect(f.draw(Math.round(((s.from + s.to) / 2) * 24), new Map()).svg).not.toMatch(/NaN|undefined/);
+  });
+});

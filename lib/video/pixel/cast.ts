@@ -1,13 +1,14 @@
 // Who can be in a pixel story. A person is a set of choices (hair, clothes, colours); people.ts draws them.
 
-export type Hair = "messy" | "bun" | "pony" | "waves" | "spiky" | "side" | "thin";
-export type Wear = "hoodie" | "saree" | "kurti" | "shirt" | "open" | "scarf";
+export type Hair = "messy" | "bun" | "pony" | "waves" | "spiky" | "side" | "thin" | "bob";
+export type Wear = "hoodie" | "saree" | "kurti" | "shirt" | "open" | "scarf" | "leather" | "tee";
 export type Person = {
   name: string; sex: "female" | "male"; about: string;
   skin: string; skin2: string; /** Creases. */ line: string; hair: string; hair2: string; cut: Hair;
   wear: Wear; /** Clothes: main colour and its shade. */ c: string; c2: string; /** Second piece: saree's drape, dupatta, tie, inner tee. */ a: string; a2: string;
   legs: string; legs2: string; shoe: string;
-  lash?: boolean; bindi?: boolean; nosepin?: boolean; ear?: "stud" | "jhumka"; bangles?: boolean; glasses?: boolean; tache?: boolean; stubble?: boolean;
+  lash?: boolean; bindi?: boolean; nosepin?: boolean; ear?: "stud" | "jhumka" | "hoop"; bangles?: boolean; glasses?: boolean; tache?: boolean; stubble?: boolean; beard?: boolean;
+  /** Sleeves pushed up to the elbow, and what is tattooed on the forearms. */ bare?: boolean; tattoo?: "rose" | "sleeve" | "band";
   /** Behind their captions, and the text on it. */ tag: [string, string];
 };
 
@@ -27,6 +28,10 @@ export const CAST = {
   boss: { name: "Boss", sex: "male", about: "the manager: tie, moustache, one more small task for you", ...WARM, hair: "#3a3038", hair2: "#6b5c66", cut: "side", wear: "shirt", c: "#ece4d2", c2: "#c8bda2", a: "#9c3038", a2: "#74222b", ...FORMAL, tache: true, tag: ["#5b4a6b", "#fff6e4"] },
   papa: { name: "Papa", sex: "male", about: "father: few words, AC remote, hidden softness", ...WARM, hair: "#6d6570", hair2: "#9a919c", cut: "thin", wear: "shirt", c: "#8a9a78", c2: "#697859", a: "#eadfc4", a2: "#c9bb97", ...FORMAL, glasses: true, tache: true, tag: ["#697859", "#fff6e4"] },
   bhaiya: { name: "Bhaiya", sex: "male", about: "chaiwala, auto driver or shopkeeper who has seen it all", ...WARM, skin: "#cb8257", skin2: "#a86443", hair: "#2f2730", hair2: "#51445a", cut: "side", wear: "scarf", c: "#c7a56b", c2: "#a18149", a: "#b8463f", a2: "#8a302f", ...FORMAL, tache: true, tag: ["#b8463f", "#fff6e4"] },
+  // Midnight Drama: grown-ups with a past. Only a script that names them gets them.
+  zoya: { name: "Zoya", sex: "female", about: "28, startup founder in a leather jacket: bold, proud, never loses an argument", ...FAIR, hair: "#2a1c22", hair2: "#8a4f34", cut: "waves", wear: "leather", c: "#34303f", c2: "#211e2a", a: "#b3303f", a2: "#86212f", legs: "#3f4a66", legs2: "#303950", shoe: "#2a2430", lash: true, ear: "hoop", bare: true, tattoo: "rose", tag: ["#b3303f", "#fff6e4"] },
+  rhea: { name: "Rhea", sex: "female", about: "27, tattoo artist with a full sleeve: cool, blunt, keeps everyone's secrets", ...WARM, hair: "#241d2c", hair2: "#c2457f", cut: "bob", wear: "tee", c: "#4a4658", c2: "#353142", a: "#e8b23c", a2: "#b98524", legs: "#6d6a50", legs2: "#54513c", shoe: "#2a2430", lash: true, nosepin: true, ear: "hoop", bare: true, tattoo: "sleeve", tag: ["#6b3f7d", "#fff6e4"] },
+  vikram: { name: "Vikram", sex: "male", about: "30, the ex who came back: calm voice, black shirt, something to hide", ...FAIR, hair: "#2b2329", hair2: "#57474f", cut: "side", wear: "shirt", c: "#3a3a4a", c2: "#272733", a: "#4a4a5c", a2: "#20202a", ...JEANS, shoe: "#4a2f28", beard: true, bare: true, tattoo: "band", tag: ["#2f3a55", "#fff6e4"] },
 } as const satisfies Record<string, Person>;
 export type Who = keyof typeof CAST;
 export const WHO = Object.keys(CAST) as [Who, ...Who[]];

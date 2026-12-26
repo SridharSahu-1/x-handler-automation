@@ -66,6 +66,8 @@ export function pixelSound(film: Pick<Film, "shots" | "lines" | "seconds">, d: D
     const step = (from: number, to: number) => { for (let t = from; t < to; t += 0.49) tap(q.from + t, 0.13); };
     if (q.kind === "arrive") step(0.1, 1.4);
     if (q.kind === "leave") step(0.6, 2.6);
+    if (q.kind === "enter") { bell(q.from + 0.1, 1760, 0.06, 4); bell(q.from + 0.26, 1396.9, 0.05, 4); step(0.2, 1.5); }
+    if (q.kind === "arm") { hiss(q.from, 0.3, 400, 3200, 0.09, hump(0.3)); bell(q.from + 0.45, 659.3, 0.05, 3); }
     if (q.kind === "screen") { hiss(q.from, 0.25, 600, 4500, 0.09, hump(0.25)); for (let k = 0; k < (d.screen?.lines.length ?? 0); k++) bell(q.from + 0.32 + k * 0.35, k ? 988 : 1318.5, 0.05, 14); }
     if (q.kind === "hug") { step(0.1, 1.9); hiss(q.from + 2.02, 0.35, 150, 1500, 0.1, hump(0.35)); }
     if (q.cut) hiss(q.from - 0.24, 0.5, 900, 7000, 0.05, hump(0.5));
