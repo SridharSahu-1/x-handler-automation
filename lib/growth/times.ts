@@ -107,7 +107,7 @@ const APART_MIN = 45;
 
 /**
  * An account's plan for today, created once. Slots that are too close or already past are left out, so a
- * plan made late in the day only holds what can still be posted. The other accounts only get reels, at
+ * plan made late in the day only holds what can still be posted. The other accounts get
  * times the main one isn't using, and only once they are switched on and connected.
  */
 export async function planDay(s: Settings, now = new Date(), brand: Brand = "tech") {
@@ -121,18 +121,20 @@ export async function planDay(s: Settings, now = new Date(), brand: Brand = "tec
   } else {
     const b = brandSettings(s, brand);
     if (!b.on || !isConnected(b)) return [];
+    const count = Math.min(3, b.postsPerDay + b.perDay);
+    if (!count) return [];
     const taken = (await slotsForDay(day)).map((x) => x.slotAt.getTime());
     const stats = timeStats(await postResults(s.timezone, brand));
     const free = stats.filter((t) => taken.every((at) => Math.abs(slotDate(t.time, s.timezone, now).getTime() - at) >= APART_MIN * 6e4));
     // A busy main account can block an entire window. Keep the daily count by extending that window.
-    for (const window of WINDOWS_FOR[b.perDay] ?? WINDOWS_FOR[3]) {
+    for (const window of WINDOWS_FOR[count]) {
       if (free.some((t) => t.window === window)) continue;
       const candidate = stats.find((t) => t.window === window)!;
       const time = window === "morning" ? "07:30" : window === "midday" ? "15:30" : "22:30";
       free.push({ ...candidate, time });
     }
-    times = b.times.length ? [...b.times].sort() : chooseTimes(free, b.perDay);
-    roles = times.map(() => "reel");
+    times = b.times.length ? [...b.times].sort() : chooseTimes(free, count);
+    roles = rolesFor(times.length, b.postsPerDay ? b.perDay : times.length);
   }
   const rows = times
     .map((t, idx) => ({ brand, day, idx, role: roles[idx], slotAt: slotDate(t, s.timezone, now) }))

@@ -2,7 +2,7 @@ import { and, isNull, desc, eq, inArray } from "drizzle-orm";
 import { resumeHook } from "workflow/api";
 import { FatalError } from "workflow";
 import { db, schema } from "../db";
-import { destinationsFor, publish, publishSide, copySide, notReady, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
+import { destinationsFor, mediaOf, publish, publishSide, copySide, notReady, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
 import { embedText } from "../llm";
 import { fitsTweet } from "../content/length";
 import { log } from "../log";
@@ -39,7 +39,7 @@ export async function decide(draftId: number, decision: Decision): Promise<strin
   const picked = d.variants[d.chosen];
   if (decision.action === "approve" && picked?.asset?.kind === "reel" && !picked.videoUrl) return "This reel's video didn't render. Tap a 🔁 button to make a new one.";
   if (decision.action === "approve") {
-    const blocked = await notReady(d.brand, !!picked?.videoUrl, d.destinations);
+    const blocked = await notReady(d.brand, mediaOf(picked), d.destinations);
     if (blocked) return blocked;
   }
   if (decision.action === "approve" && decision.variant !== undefined) {
@@ -109,7 +109,7 @@ export async function publishDraft(draftId: number): Promise<number | null> {
   if (!text || ![text, ...thread].every(fitsTweet)) throw new Error("Every post must be non-empty and fit within 280 characters.");
   // A reel without its video is just a caption with no point.
   if (v?.asset?.kind === "reel" && !v.videoUrl) throw new Error("This reel's video didn't render. Tap a 🔁 button to make a new one.");
-  const blocked = await notReady(d.brand, !!v?.videoUrl, d.destinations);
+  const blocked = await notReady(d.brand, mediaOf(v), d.destinations);
   if (blocked) throw new Error(blocked);
   const [claimed] = await db().update(schema.drafts).set({ status: "posting", updatedAt: new Date() })
     .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"]), d.destinations ? eq(schema.drafts.destinations, d.destinations) : isNull(schema.drafts.destinations)))
@@ -149,7 +149,8 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     const copies = await copySide(d.brand, content, result.service ?? null, d.destinations);
     if (copies.length) {
       const { notify } = await import("../telegram/send");
-      await notify(copies.map((c) => (c.error ? `⚠️ ${brandName(d.brand)} #${post.id}: ${SERVICE_NAMES[c.service]} failed: ${c.error.slice(0, 200)}` : `✅ ${brandName(d.brand)} #${post.id} also went to ${SERVICE_NAMES[c.service]}.`)).join("\n").replace(/[<>&]/g, ""));
+      const name = brandName(await getSettings(), d.brand);
+      await notify(copies.map((c) => (c.error ? `⚠️ ${name} #${post.id}: ${SERVICE_NAMES[c.service]} failed: ${c.error.slice(0, 200)}` : `✅ ${name} #${post.id} also went to ${SERVICE_NAMES[c.service]}.`)).join("\n").replace(/[<>&]/g, ""));
     }
     return post.id;
   }
@@ -197,7 +198,7 @@ export async function latestPendingDraft() {
 export async function setDestinations(id: number, selected: Service[] | null) {
   const d = await getDraft(id);
   if (!d || !canReviewDraft(d.status)) return "This draft is closed.";
-  const error = await notReady(d.brand, !!d.variants[d.chosen]?.videoUrl, selected);
+  const error = await notReady(d.brand, mediaOf(d.variants[d.chosen]), selected);
   if (error) return error;
   const [saved] = await db().update(schema.drafts).set({ destinations: selected, updatedAt: new Date() })
     .where(and(eq(schema.drafts.id, id), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
@@ -206,7 +207,7 @@ export async function setDestinations(id: number, selected: Service[] | null) {
 }
 
 export async function destinationOptions(d: DraftRow) {
-  return destinationsFor(d.brand, !!d.variants[d.chosen]?.videoUrl);
+  return destinationsFor(d.brand, mediaOf(d.variants[d.chosen]));
 }
 
 export async function addContent(brand: Brand, input: string) {
@@ -217,5 +218,5 @@ export async function addContent(brand: Brand, input: string) {
   }).returning();
   const { sendDraftCard } = await import("../telegram/send");
   await sendDraftCard(draft);
-  return `Draft #${draft.id} saved for ${brandName(brand)}.`;
+  return `Draft #${draft.id} saved for ${brandName(await getSettings(), brand)}.`;
 }

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { upload } from "@vercel/blob/client";
 import twitter from "twitter-text";
 import { addStudioFile, deleteLook, deleteStudioFile, saveLook, videoToDraft } from "@/app/(dashboard)/studio/actions";
-import { BRANDS, brandName, type Brand } from "@/lib/brands";
+import { MAIN, type AccountView } from "@/lib/brands";
 import { drawCaption, HEIGHT, readGlb, Stage, WIDTH, type Loaded } from "@/lib/studio/stage";
 import { BACKDROPS, DEFAULT_FIT, DEFAULT_LOOK, KIND_NAMES, MAX_FILE_MB, PART_KINDS, type BackdropName, type Fit, type LookConfig, type PartKind, type SavedLook, type StudioFile, type StudioKind } from "@/lib/studio/types";
 import { Button, Card, Empty, inputCls } from "./ui";
@@ -31,7 +31,7 @@ async function send(file: Blob, folder: string, name: string, type: string, loca
   return url;
 }
 
-export function Studio({ files: initial, looks: initialLooks, local }: { files: StudioFile[]; looks: SavedLook[]; local: boolean }) {
+export function Studio({ files: initial, looks: initialLooks, local, accounts }: { files: StudioFile[]; looks: SavedLook[]; local: boolean; accounts: AccountView[] }) {
   const [files, setFiles] = useState(initial);
   const [looks, setLooks] = useState(initialLooks);
   const [tab, setTab] = useState<Tab>("character");
@@ -306,19 +306,19 @@ export function Studio({ files: initial, looks: initialLooks, local }: { files: 
           {note && <p role="status" className="mt-2 text-sm text-muted">{note}</p>}
         </Card>
 
-        <VideoCard stage={stage} ready={!!character && loaded?.id === character && !busy} look={look} local={local} onSeconds={(seconds) => change({ seconds })} />
+        <VideoCard accounts={accounts} stage={stage} ready={!!character && loaded?.id === character && !busy} look={look} local={local} onSeconds={(seconds) => change({ seconds })} />
       </div>
     </div>
   );
 }
 
-function VideoCard({ stage, ready, look, local, onSeconds }: { stage: React.RefObject<Stage | null>; ready: boolean; look: LookConfig; local: boolean; onSeconds: (n: number) => void }) {
+function VideoCard({ stage, ready, look, local, accounts, onSeconds }: { accounts: AccountView[]; stage: React.RefObject<Stage | null>; ready: boolean; look: LookConfig; local: boolean; onSeconds: (n: number) => void }) {
   const [sound, setSound] = useState<File | null>(null);
   const [share, setShare] = useState<number | null>(null);
   const [made, setMade] = useState<{ video: Blob; poster: Blob; url: string } | null>(null);
   const [error, setError] = useState("");
   const [text, setText] = useState("");
-  const [brand, setBrand] = useState<Brand>("tech");
+  const [brand, setBrand] = useState(MAIN);
   const [sending, setSending] = useState("");
   const [draft, setDraft] = useState<number | null>(null);
   const stop = useRef<AbortController | null>(null);
@@ -384,8 +384,8 @@ function VideoCard({ stage, ready, look, local, onSeconds }: { stage: React.RefO
                 <span className={`text-xs ${text && !count.valid ? "text-red-500" : "text-muted"}`}>{count.weightedLength}/280</span>
               </Field>
               <div className="flex flex-wrap items-center gap-2">
-                <select aria-label="Account" className="rounded-lg border border-line bg-bg px-3 py-1.5 text-sm" value={brand} onChange={(e) => setBrand(e.target.value as Brand)}>
-                  {(Object.keys(BRANDS) as Brand[]).map((b) => <option key={b} value={b}>{brandName(b)}</option>)}
+                <select aria-label="Account" className="rounded-lg border border-line bg-bg px-3 py-1.5 text-sm" value={brand} onChange={(e) => setBrand(e.target.value)}>
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>
                 <Button variant="primary" disabled={!count.valid || !!sending || draft !== null} onClick={toDrafts}>{sending || "Send to drafts"}</Button>
               </div>

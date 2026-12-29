@@ -1,7 +1,7 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { InlineKeyboard } from "grammy";
 import { db, schema } from "@/lib/db";
-import { getSettings } from "@/lib/settings";
+import { accountName, getSettings } from "@/lib/settings";
 import type { Format } from "@/lib/formats";
 import { getStepMetadata, RetryableError } from "workflow";
 import { start } from "workflow/api";
@@ -10,7 +10,7 @@ import { retryDelay } from "@/lib/llm";
 import { checkClip } from "@/lib/video/agnes";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
 import { sendDraftCard, notify } from "@/lib/telegram/send";
-import { notReady, publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publisher";
+import { mediaOf, notReady, publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publisher";
 import { engagementScore, armTrials } from "@/lib/content/bandit";
 import { updateBanditFor } from "@/lib/actions/learning";
 import { announcePosted } from "@/lib/telegram/posts";
@@ -18,7 +18,7 @@ import { planDay, slotsForDay, dayKey, type Role } from "@/lib/growth/times";
 import { fmtLocal } from "@/lib/time";
 import { isDryRun } from "@/lib/env";
 import { log } from "@/lib/log";
-import { brandName, brandSettings, SIDE_BRANDS, type Brand } from "@/lib/brands";
+import { brandSettings, sideBrands, type Brand } from "@/lib/brands";
 
 /** Time to research, draft and review a post before it goes out. */
 const DRAFT_LEAD_MS = 2 * 36e5;
@@ -29,7 +29,7 @@ export async function planDayStep() {
   if (s.paused) return [];
   const slots = await planDay(s);
   // After the main account's, so the others keep clear of its times. One going wrong must not cost the day.
-  for (const b of SIDE_BRANDS) {
+  for (const b of sideBrands(s)) {
     try {
       slots.push(...(await planDay(s, new Date(), b)));
     } catch (e) {
@@ -198,7 +198,7 @@ export async function autoPostAllowedStep(draftId: number, threshold: number) {
   if (!d || d.status !== "pending") return false;
   const v = d.variants[d.chosen];
   if (v?.asset?.kind === "reel" && !v.videoUrl) return false;
-  if (await notReady(d.brand, !!v?.videoUrl, d.destinations)) return false;
+  if (await notReady(d.brand, mediaOf(v), d.destinations)) return false;
   if (d.editedText) return true; // you already touched it
   return !!v && !v.problems?.length && (v.scores?.human ?? 0) >= threshold && (v.scores?.reportRisk ?? 10) <= 3;
 }
@@ -211,6 +211,12 @@ export async function publishStep(draftId: number) {
     return null;
   }
   return publishDraft(draftId);
+}
+
+/** Which account a draft belongs to now: you may have moved it since it was made. */
+export async function draftBrandStep(draftId: number): Promise<Brand | undefined> {
+  "use step";
+  return (await getDraft(draftId))?.brand;
 }
 
 export async function publisherModeStep(brand?: Brand) {
@@ -235,7 +241,7 @@ export async function resolveTweetStep(postId: number) {
     await notify(`🔗 Post #${postId} is live: ${postUrl(r.tweetId)}`);
   } else if (r.link && p.brand !== "tech") {
     await db().update(schema.posts).set({ link: r.link }).where(eq(schema.posts.id, postId));
-    await notify(`🔗 ${brandName(p.brand)} #${postId} is live: ${r.link}`);
+    await notify(`🔗 ${await accountName(p.brand)} #${postId} is live: ${r.link}`);
   } else if (r.failed) {
     await notify(`⚠️ Buffer couldn't publish post #${postId}: ${r.failed}`);
   }
@@ -265,7 +271,7 @@ export async function metricsStep(postId: number, checkpoint: "1h" | "6h" | "24h
     full ? `🗨 ${m.quotes} · 🔖 ${m.bookmarks} · 👤 ${m.profileClicks}` : "",
   ].filter(Boolean);
   await notify(
-    `📊 <b>${checkpoint}</b> · ${p.brand === "tech" ? "" : `${brandName(p.brand)} · `}post #${postId}\n${parts.join(" · ")}\nscore ${score.toFixed(4)}${m.replies ? "\n→ go reply to the comments" : ""}`,
+    `📊 <b>${checkpoint}</b> · ${p.brand === "tech" ? "" : `${await accountName(p.brand)} · `}post #${postId}\n${parts.join(" · ")}\nscore ${score.toFixed(4)}${m.replies ? "\n→ go reply to the comments" : ""}`,
     checkpoint === "1h" ? new InlineKeyboard().text("🗑 Delete", `del:${postId}`) : undefined,
   );
   return score;

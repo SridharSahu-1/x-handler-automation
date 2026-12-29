@@ -26,6 +26,8 @@ export type Variant = {
   assetUrl?: string | null;
   /** The rendered reel (MP4); assetUrl is then its poster image. */
   videoUrl?: string | null;
+  /** The name the reel ends with ("" = none). Unset when its style shows none, or it is older than this field. */
+  handle?: string;
   /** True when no voice model was available, so the reel has music only. */
   voiceless?: boolean;
   /** The recorded voice: every line in one WAV, and how many samples each takes. Null once tried without luck. */

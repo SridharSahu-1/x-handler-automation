@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "./db";
 
 import { DEFAULT_MIX, type Look, type Mix } from "./formats";
-import type { BrandSettings, Channels, SideBrand } from "./brands";
+import { brandName, type Brand, type BrandSettings, type Channels } from "./brands";
 
 export { FORMATS, CORE_FORMATS, type Format } from "./formats";
 
@@ -44,8 +44,8 @@ export type Settings = {
   radarQueries: string[];
   /** Your X handle, learned from your own posts; used to tell your replies from other people's. */
   xHandle: string;
-  /** The other accounts, each with its own channels and times (lib/brands.ts). Everything above is the main account's. */
-  brands: Partial<Record<SideBrand, BrandSettings>>;
+  /** What you changed about each account (lib/brands.ts has the rest). Everything above is the main account's. */
+  brands: Record<Brand, Partial<BrandSettings>>;
   /** Which Buffer channels are the main account's. Filled in the first time there is only one it can be. */
   mainChannels: Channels;
 };
@@ -110,4 +110,9 @@ export async function setSetting<K extends keyof Settings>(key: K, value: Settin
 export async function getSetting<K extends keyof Settings>(key: K): Promise<Settings[K]> {
   const [row] = await db().select().from(schema.settings).where(eq(schema.settings.key, key));
   return (row?.value as Settings[K]) ?? DEFAULT_SETTINGS[key];
+}
+
+/** An account's name for a message. Never throws: a message must not fail over a name. */
+export async function accountName(b: Brand): Promise<string> {
+  return brandName(await getSettings().catch(() => DEFAULT_SETTINGS), b);
 }

@@ -1,6 +1,6 @@
 import { env, optionalEnv } from "../env";
 import { getSettings, setSetting } from "../settings";
-import { brandSettings, SERVICE_NAMES, SERVICES, SIDE_BRANDS, type Brand, type Service } from "../brands";
+import { brandSettings, NO_CHANNEL, sideBrands, SERVICE_NAMES, SERVICES, type Brand, type Service } from "../brands";
 
 /**
  * Buffer's GraphQL API (free plan: 1 key, ~1,000 requests per channel per 30 days).
@@ -68,8 +68,8 @@ export async function mainChannel(service: Service): Promise<string | null> {
   if (fixed) return fixed;
   const s = await getSettings();
   const kept = s.mainChannels[service];
-  if (kept) return kept;
-  const taken = SIDE_BRANDS.map((b) => brandSettings(s, b).channels[service]);
+  if (kept) return kept === NO_CHANNEL ? null : kept;
+  const taken = sideBrands(s).map((b) => brandSettings(s, b).channels[service]);
   const mine = (await bufferChannels()).filter((c) => c.service === service && !taken.includes(c.id));
   if (mine.length > 1) throw new Error(`several ${SERVICE_NAMES[service]} channels: pick yours in Dashboard > Accounts`);
   if (!mine.length) return null;
@@ -80,7 +80,7 @@ export async function mainChannel(service: Service): Promise<string | null> {
 /** Channels known to be the main account's: no other account may post there. */
 export async function mainIds(): Promise<Set<string>> {
   const { mainChannels } = await getSettings();
-  return new Set(SERVICES.flatMap((x) => [optionalEnv(FIXED[x]), mainChannels[x]].filter((id): id is string => !!id)));
+  return new Set(SERVICES.flatMap((x) => [optionalEnv(FIXED[x]), mainChannels[x]].filter((id): id is string => !!id && id !== NO_CHANNEL)));
 }
 
 /**
@@ -117,7 +117,8 @@ type Media = { imageUrl?: string | null; videoUrl?: string | null };
  */
 const bufferAssets = (p: Media) => (p.videoUrl ? [{ video: { url: p.videoUrl } }] : p.imageUrl ? [{ image: { url: p.imageUrl } }] : []);
 
-export const bufferInstagramInput = (channelId: string, p: { text: string; videoUrl?: string | null }) => ({ channelId, text: p.text, schedulingType: "automatic", mode: "shareNow", assets: bufferAssets(p), metadata: { instagram: { type: "reel", shouldShareToFeed: true } } });
+/** Instagram has no threads: the follow-ups go into the caption. */
+export const bufferInstagramInput = (channelId: string, p: Media & { text: string; thread?: string[] | null }) => ({ channelId, text: [p.text, ...(p.thread ?? [])].filter((t) => t.trim()).join("\n\n"), schedulingType: "automatic", mode: "shareNow", assets: bufferAssets(p), metadata: { instagram: { type: p.videoUrl ? "reel" : "post", shouldShareToFeed: true } } });
 
 export async function bufferCreateInstagramReel(p: { text: string; videoUrl: string }): Promise<BufferPost> {
   const channelId = await mainChannel("instagram");

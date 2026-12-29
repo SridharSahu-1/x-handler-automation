@@ -1,6 +1,6 @@
 import { optionalEnv, isDryRun } from "../env";
 import { log } from "../log";
-import { brandName, brandSettings, SERVICES, SERVICE_NAMES, type Brand, type Service, type SideBrand } from "../brands";
+import { brandName, brandSettings, MAIN, SERVICES, SERVICE_NAMES, type Brand, type Service } from "../brands";
 import { getSettings } from "../settings";
 import { bufferPostTo, mainChannel, mainIds, hasBuffer, bufferCreatePost, bufferCreateThreadsPost, bufferThreadsChannelId, bufferGetPost, bufferDeletePost, bufferMetrics, tweetIdFromUrl } from "./buffer";
 import { publicCounts } from "./syndication";
@@ -67,43 +67,57 @@ export async function publish(p: PublishInput): Promise<PublishResult> {
   return { provider, tweetId: null, replyTweetId: null, externalId: null, handoff: true };
 }
 
-/** The networks another account posts to, in order. Instagram only takes videos. */
-export async function sideTargets(brand: SideBrand, video: boolean): Promise<{ service: Service; channelId: string }[]> {
-  const { channels } = brandSettings(await getSettings(), brand);
+/** What a draft carries. Instagram takes no bare text, and an account can send posts and reels to different networks. */
+export type MediaKind = "video" | "image" | "none";
+export const mediaOf = (v: { videoUrl?: string | null; assetUrl?: string | null } | null | undefined): MediaKind => (v?.videoUrl ? "video" : v?.assetUrl ? "image" : "none");
+const inputMedia = (p: PublishInput) => mediaOf({ videoUrl: p.videoUrl, assetUrl: p.imageUrl });
+
+/** The networks another account posts to, in order: by its own rules, or any connected one once you've chosen. */
+export async function sideTargets(brand: Brand, media: MediaKind, selected?: Service[] | null): Promise<{ service: Service; channelId: string }[]> {
+  const x = brandSettings(await getSettings(), brand);
   const main = await mainIds();
-  return SERVICES.flatMap((service) => (channels[service] && !main.has(channels[service]!) && (service !== "instagram" || video) ? [{ service, channelId: channels[service]! }] : []));
+  const wanted = selected ?? (media === "video" ? x.reels : x.posts);
+  return SERVICES.flatMap((service) => {
+    const channelId = x.channels[service];
+    return channelId && !main.has(channelId) && wanted.includes(service) && (service !== "instagram" || media !== "none") ? [{ service, channelId }] : [];
+  });
 }
 
-export async function destinationsFor(brand: Brand, video: boolean): Promise<Service[]> {
-  if (brand !== "tech") return hasBuffer(brand) ? (await sideTargets(brand, video)).map(t => t.service) : [];
+/** Every network a draft could go to, whatever the account usually does. */
+export async function destinationsFor(brand: Brand, media: MediaKind): Promise<Service[]> {
+  if (brand !== MAIN) return hasBuffer(brand) ? (await sideTargets(brand, media, [...SERVICES])).map((t) => t.service) : [];
   const services: Service[] = ["twitter"];
   if (hasBuffer()) {
     for (const service of ["threads", "instagram"] as const) {
-      if (service === "instagram" && !video) continue;
+      if (service === "instagram" && media === "none") continue;
       if (await mainChannel(service).catch(() => null)) services.push(service);
     }
   }
   return services;
 }
 
-export async function notReady(brand: Brand, video: boolean, selected?: Service[] | null): Promise<string | null> {
+export async function notReady(brand: Brand, media: MediaKind, selected?: Service[] | null): Promise<string | null> {
   if (selected) {
-    const available = await destinationsFor(brand, video);
-    if (!selected.length || selected.some(service => !available.includes(service))) {
-      return "Choose connected channels for this draft. Instagram requires a video.";
+    const available = await destinationsFor(brand, media);
+    if (!selected.length || selected.some((service) => !available.includes(service))) {
+      return "Choose connected channels for this draft. Instagram needs an image or a video.";
     }
     return null;
   }
-  if (brand === "tech" || isDryRun()) return null;
-  if (hasBuffer(brand) && (await sideTargets(brand, video)).length) return null;
-  return `${brandName(brand)} isn't connected yet, so this can't be posted. Connect it in Dashboard > Accounts first.`;
+  if (brand === MAIN || isDryRun()) return null;
+  if (hasBuffer(brand) && (await sideTargets(brand, media)).length) return null;
+  const s = await getSettings();
+  if (hasBuffer(brand) && (await sideTargets(brand, "video", [...SERVICES])).length) {
+    return `${brandName(s, brand)} doesn't send ${media === "video" ? "reels" : media === "image" ? "posts" : "posts without an image"} to any of its channels. Choose where this one goes, or change it in Dashboard > Accounts.`;
+  }
+  return `${brandName(s, brand)} isn't connected yet, so this can't be posted. Connect it in Dashboard > Accounts first.`;
 }
 
-async function targets(brand: Brand, video: boolean, selected?: Service[] | null) {
-  if (brand !== "tech") return (await sideTargets(brand, video)).filter(t => !selected || selected.includes(t.service));
+async function targets(brand: Brand, media: MediaKind, selected?: Service[] | null) {
+  if (brand !== MAIN) return sideTargets(brand, media, selected);
   const list = [];
   for (const service of SERVICES) {
-    if (!selected?.includes(service) || service === "twitter" || (service === "instagram" && !video)) continue;
+    if (!selected?.includes(service) || service === "twitter" || (service === "instagram" && media === "none")) continue;
     const channelId = await mainChannel(service);
     if (channelId) list.push({ service, channelId });
   }
@@ -112,12 +126,12 @@ async function targets(brand: Brand, video: boolean, selected?: Service[] | null
 
 export async function publishSide(brand: Brand, p: PublishInput, selected?: Service[] | null): Promise<PublishResult & { link: string | null; service: Service | null }> {
   const base = { provider: "buffer" as const, replyTweetId: null, handoff: false };
-  const [first] = await targets(brand, !!p.videoUrl, selected);
+  const [first] = await targets(brand, inputMedia(p), selected);
   if (isDryRun()) {
     await log("publish", `DRY_RUN (${brand}): would post "${p.text.slice(0, 80)}..."`);
     return { ...base, tweetId: `dry-${Date.now()}`, externalId: null, link: null, service: first?.service ?? null };
   }
-  if (!first) throw new Error((await notReady(brand, !!p.videoUrl)) ?? "No channel to post to.");
+  if (!first) throw new Error((await notReady(brand, inputMedia(p))) ?? "No channel to post to.");
   let post = await bufferPostTo(brand, first.service, first.channelId, p);
   await log("publish", `${brand} on ${SERVICE_NAMES[first.service]}: buffer post ${post.id} created (${post.status})`);
   for (let i = 0; i < 6 && (post.status === "sending" || post.status === "scheduled"); i++) {
@@ -132,7 +146,7 @@ export async function publishSide(brand: Brand, p: PublishInput, selected?: Serv
 export async function copySide(brand: Brand, p: PublishInput, done: Service | null, selected?: Service[] | null): Promise<{ service: Service; error?: string }[]> {
   if (isDryRun()) return [];
   const out: { service: Service; error?: string }[] = [];
-  for (const { service, channelId } of await targets(brand, !!p.videoUrl, selected).catch(() => [])) {
+  for (const { service, channelId } of await targets(brand, inputMedia(p), selected).catch(() => [])) {
     if (service === done) continue;
     try {
       const post = await bufferPostTo(brand, service, channelId, p);

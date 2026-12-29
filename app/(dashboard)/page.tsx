@@ -5,6 +5,7 @@ import { Card, Stat, Badge, PageTitle, Skeleton, Empty } from "@/components/ui";
 import { PauseToggle, NewDraftButton } from "@/components/controls";
 import { overviewData } from "@/lib/queries";
 import { getSettings } from "@/lib/settings";
+import { accountViews } from "@/lib/brands";
 import { fmtLocal } from "@/lib/time";
 import { nextSlot, todaysPlan, slotLabel } from "@/lib/growth/plan";
 import { isDryRun, optionalEnv } from "@/lib/env";
@@ -53,7 +54,7 @@ async function Overview() {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <PauseToggle paused={s.paused} />
-        <NewDraftButton />
+        <NewDraftButton accounts={accountViews(s)} />
         {isDryRun() && <Badge tone="warn">DRY RUN: not posting to X</Badge>}
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -68,7 +69,7 @@ async function Overview() {
             {plan.map((p) => (
               <li key={`${p.brand}${p.at.toISOString()}`} className="flex items-baseline gap-3">
                 <span className="w-28 shrink-0 tabular-nums text-muted">{fmtLocal(p.at, s.timezone)}</span>
-                <span className="shrink-0">{slotLabel(p)}</span>
+                <span className="shrink-0">{slotLabel(s, p)}</span>
                 <Badge tone={p.state}>{p.state}</Badge>
                 {p.text && <span className="truncate text-muted">{p.text}</span>}
               </li>

@@ -25,10 +25,11 @@ import { dailyPost } from "@/workflows/daily-post";
 import { cleanCommand, MENU, spokenCommand } from "./commands";
 import { replySuggestions } from "@/workflows/replies";
 import { regulars, setRegular, followSuggestions } from "../growth/accounts";
-import { saveBuildNote } from "../content/pipeline";
+import { allTopics, saveBuildNote } from "../content/pipeline";
 import { GOALS } from "../growth/coach";
 import { isLook, LOOKS, STORY_LOOKS, takes, type Look } from "../formats";
-import { BRANDS, SIDE_BRANDS, SERVICES, SERVICE_NAMES, brandName, brandSettings, isBrand, isConnected, looksOf, type Brand } from "../brands";
+import { MAIN, SERVICES, SERVICE_NAMES, allBrands, brandName, brandSettings, isBrand, isConnected, looksOf, sideBrands, type Brand } from "../brands";
+import { moveDraft } from "../actions/move";
 
 const REGEN_REASONS: Record<string, string> = {
   formal: "Too formal / stiff. Write more casually, like texting a dev friend.",
@@ -56,12 +57,13 @@ I message you at 9:00 with the plan and at 21:00 with the recap.
 <b>Commands</b>
 /login - get a dashboard sign-in link (valid for 5 minutes)
 /new [topic] - choose an account and draft a post
-/add tech or /add comedy followed by your text - save your own post
+/add &lt;your text&gt; - save your own post for one of your accounts
 /thread [topic] - draft a thread (deep-dive, 4-7 posts)
 /trend - a take on what's trending on X right now
 /meme [topic] - an Indian meme with a meme card
 /random - a short random thought, no research
-/accounts - your accounts and what's connected
+/accounts - your accounts, what each posts and where
+(on a draft: 📍 picks the networks, 🔀 gives it to another account)
 /status - what's happening today
 /pause · /resume - kill switch for all posting
 /stats - last 7 days
@@ -115,33 +117,36 @@ async function askReel(ctx: Context, ask: ReelAsk): Promise<unknown> {
   if (!["idle", "topic", "look", "awaitlink"].includes((await getBotState(chatId)).mode)) return startDraft(ctx, format, topic, format === "series" ? STORY_LOOKS[0] : (await getSettings()).reelLook, brand ?? "tech");
   await setBotState(chatId, "look", { topic: topic ?? null, format, brand: brand ?? null, at: Date.now() });
   const kb = new InlineKeyboard(), about = topic ? ` for "${topic.slice(0, 120)}"` : "";
+  const s = await getSettings();
   if (!brand) {
-    const s = await getSettings();
-    const all = Object.keys(BRANDS) as Brand[];
-    for (const b of all) kb.text(brandName(b), `acc:${b}`).row();
-    return ctx.reply(`Which account${about}?\n\n${all.map((b) => `${brandName(b)}: ${BRANDS[b].about}${b !== "tech" && !isConnected(brandSettings(s, b)) ? " (not connected yet, so preview only)" : ""}`).join("\n")}`, { reply_markup: kb });
+    const all = allBrands(s);
+    for (const b of all) kb.text(brandName(s, b), `acc:${b}`).row();
+    return ctx.reply(`Which account${about}?\n\n${all.map((b) => `${brandName(s, b)}: ${brandSettings(s, b).about}${b !== MAIN && !isConnected(brandSettings(s, b)) ? " (not connected yet, so preview only)" : ""}`).join("\n")}`, { reply_markup: kb });
   }
-  const looks = looksOf(brand).filter((k) => format !== "series" || (STORY_LOOKS as readonly Look[]).includes(k));
+  const looks = looksOf(s, brand).filter((k) => format !== "series" || (STORY_LOOKS as readonly Look[]).includes(k));
   for (const k of looks) kb.text(LOOKS[k].name, `look:${k}`).row();
   return ctx.reply(`Which style${about}?\n\n${looks.map((k) => `${LOOKS[k].name}: ${LOOKS[k].about}`).join("\n")}`, { reply_markup: kb });
 }
 
 async function startDraft(ctx: Context, format: keyof typeof LABELS, topic?: string, look?: Look, brand?: Brand): Promise<unknown> {
   if ((format === "reel" || format === "series") && !look) return askReel(ctx, { format, topic, brand });
-  const side = brand && brand !== "tech" ? brand : undefined;
+  const side = brand && brand !== MAIN ? brand : undefined;
   const run = await start(dailyPost, [{ manual: true, forceTopic: topic, format, ...(look ? { look } : {}), ...(side ? { brand: side } : {}) }]);
-  return ctx.reply(`On it: ${LABELS[format]}${side ? ` for ${brandName(side)}` : ""}${look ? `, ${LOOKS[look].name}` : ""}${topic ? ` about ${topic}` : ""}. Takes ${takes(format, look)} min. Run ${run.runId.slice(-8)}`);
+  return ctx.reply(`On it: ${LABELS[format]}${side ? ` for ${brandName(await getSettings(), side)}` : ""}${look ? `, ${LOOKS[look].name}` : ""}${topic ? ` about ${topic}` : ""}. Takes ${takes(format, look)} min. Run ${run.runId.slice(-8)}`);
 }
 
 /** Which accounts exist, where each posts and when. */
 async function accountsText() {
   const s = await getSettings();
-  const lines = [`<b>${escapeHtml(brandName("tech"))}</b>: ✅ on, ${s.fixedSlots.length || s.postsPerDay} posts a day`];
-  for (const b of SIDE_BRANDS) {
-    const x = brandSettings(s, b), where = SERVICES.filter((k) => x.channels[k]).map((k) => SERVICE_NAMES[k]).join(", ");
-    const state = !where ? "🔌 not connected yet: /reel makes previews, nothing can be posted" : !x.on ? `⏸ connected (${where}), daily reels off` : `✅ on, ${x.times.length || x.perDay} reel${(x.times.length || x.perDay) > 1 ? "s" : ""} a day on ${where}`;
-    lines.push(`<b>${escapeHtml(brandName(b))}</b>: ${state}`);
+  const lines = [`<b>${escapeHtml(brandName(s, MAIN))}</b>: ✅ on, ${s.fixedSlots.length || s.postsPerDay} posts a day`];
+  const many = (n: number, what: string) => (n ? `${n} ${what}${n > 1 ? "s" : ""}` : "");
+  for (const b of sideBrands(s)) {
+    const x = brandSettings(s, b), where = (to: readonly (typeof SERVICES)[number][]) => to.filter((k) => x.channels[k]).map((k) => SERVICE_NAMES[k]).join(", ") || "nowhere";
+    const goes = `posts → ${where(x.posts)}, reels → ${where(x.reels)}`;
+    const state = !isConnected(x) ? "🔌 not connected yet: you can make previews, nothing can be posted" : !x.on ? `⏸ connected (${goes}), daily posting off` : `✅ on, ${x.times.length ? `${x.times.length} a day` : [many(x.postsPerDay, "post"), many(x.perDay, "reel")].filter(Boolean).join(" + ") + " a day"} (${goes})`;
+    lines.push(`<b>${escapeHtml(brandName(s, b))}</b>: ${state}`);
   }
+  lines.push("", `Add accounts and change what they post: ${optionalEnv("APP_URL") ?? "Dashboard"}${optionalEnv("APP_URL") ? "/accounts" : " > Accounts"}`);
   return lines.join("\n");
 }
 
@@ -342,21 +347,24 @@ export function getBot() {
     return askQuestion(ctx, 0);
   });
 
-  bot.command("add", async ctx => {
-    const [brand] = ctx.match.trim().split(/\s+/);
-    if (!isBrand(brand)) return ctx.reply("Send /add tech or /add comedy followed by your post.");
-    return ctx.reply(await addContent(brand, ctx.match.trim().slice(brand.length)));
+  /** Asks which account something is for. The answer comes back as an `acc:` tap. */
+  const askAccount = async (ctx: Context, data: Record<string, unknown>) => {
+    const s = await getSettings(), kb = new InlineKeyboard();
+    for (const b of allBrands(s)) kb.text(brandName(s, b), `acc:${b}`).row();
+    await setBotState(String(ctx.chat!.id), "look", { ...data, at: Date.now() });
+    return ctx.reply("Which account?", { reply_markup: kb });
+  };
+  bot.command("add", async (ctx) => {
+    const text = ctx.match.trim(), [first] = text.split(/\s+/), rest = text.slice(first.length).trim();
+    if (!text) return ctx.reply("Send /add followed by your post.");
+    // "/add comedy your text" still skips the question.
+    if (rest && isBrand(await getSettings(), first)) return ctx.reply(await addContent(first, rest));
+    return askAccount(ctx, { format: "add", topic: text });
   });
-  bot.command("new", async (ctx) => {
-    const topic = ctx.match?.trim() || undefined;
-    const chat = String(ctx.chat.id);
-    await setBotState(chat, "look", { format: "new", topic: topic ?? null, at: Date.now() });
-    return ctx.reply("Which account?", { reply_markup: new InlineKeyboard()
-      .text(brandName("tech"), "acc:tech").row().text(brandName("comedy"), "acc:comedy") });
-  });
-  const newTech = async (ctx: Context, topic?: string) => {
-    const run = await start(dailyPost, [{ manual: true, forceTopic: topic }]);
-    return ctx.reply(`On it${topic ? ` (topic: ${topic})` : ""}. Researching and drafting takes 1-3 min. Run ${run.runId.slice(-8)}`);
+  bot.command("new", (ctx) => askAccount(ctx, { format: "new", topic: ctx.match?.trim() || null }));
+  const newPost = async (ctx: Context, topic?: string, brand: Brand = MAIN) => {
+    const run = await start(dailyPost, [{ manual: true, forceTopic: topic, ...(brand === MAIN ? {} : { brand }) }]);
+    return ctx.reply(`On it${brand === MAIN ? "" : ` for ${brandName(await getSettings(), brand)}`}${topic ? ` (topic: ${topic})` : ""}. Researching and drafting takes 1-3 min. Run ${run.runId.slice(-8)}`);
   };
   const startFormat = (format: AskedFormat | "trending" | "random") => async (ctx: Context) => {
     const topic = typeof ctx.match === "string" ? ctx.match.trim() || undefined : undefined;
@@ -392,7 +400,7 @@ export function getBot() {
     const usual = await usualTimes(s);
     const roles = usualRoles(s, usual.length);
     const lines = rows.length
-      ? ["🗓 <b>Today</b>", ...rows.map((r) => `${clock(r.at)} · ${escapeHtml(slotLabel(r))} · <i>${r.state}</i>${r.text ? `\n   ${escapeHtml(r.text.split("\n")[0].slice(0, 90))}` : ""}`)]
+      ? ["🗓 <b>Today</b>", ...rows.map((r) => `${clock(r.at)} · ${escapeHtml(slotLabel(s, r))} · <i>${r.state}</i>${r.text ? `\n   ${escapeHtml(r.text.split("\n")[0].slice(0, 90))}` : ""}`)]
       : ["🗓 <b>No plan yet today</b> (I make it around 5:30 every morning). Most likely:", ...usual.map((t, i) => `${t} · ${ROLE_LABELS[roles[i]]}`)];
     const times = s.fixedSlots.length
       ? ["", `⏰ Times fixed by you. /slot auto to let me pick.`]
@@ -507,15 +515,15 @@ export function getBot() {
       const of = ps.flatMap((p) => latest.get(p.id) ?? []), sum = (k: "impressions" | "likes" | "replies" | "bookmarks") => of.reduce((t, m) => t + m[k], 0);
       return `${ps.length} posts · ${sum("impressions")} impressions · ${sum("likes")} likes · ${sum("replies")} replies · ${sum("bookmarks")} bookmarks`;
     };
-    const used = (Object.keys(BRANDS) as Brand[]).filter((b) => posts.some((p) => p.brand === b));
-    return ctx.reply(used.some((b) => b !== "tech") ? `Last 7 days\n${used.map((b) => `${brandName(b)}: ${line(posts.filter((p) => p.brand === b))}`).join("\n")}` : `Last 7 days: ${line(posts)}`);
+    const used = [...new Set(posts.map((p) => p.brand))], s = await getSettings();
+    return ctx.reply(used.some((b) => b !== MAIN) ? `Last 7 days\n${used.map((b) => `${brandName(s, b)}: ${line(posts.filter((p) => p.brand === b))}`).join("\n")}` : `Last 7 days: ${line(posts)}`);
   });
 
   bot.command("trends", async (ctx) => {
     let t = await recentUnusedTrends(24);
     if (!t.length) {
       await ctx.reply("Collecting trends…");
-      await collectTrends((await getSettings()).pillars);
+      await collectTrends(allTopics(await getSettings()));
       t = await recentUnusedTrends(24);
     }
     const kb = new InlineKeyboard();
@@ -639,6 +647,27 @@ export function getBot() {
           await ctx.editMessageReplyMarkup({ reply_markup: kb });
           break;
         }
+        case "mv": {
+          const d = await getDraft(id);
+          if (!d || !canReviewDraft(d.status)) {
+            answer = "This draft is closed.";
+            break;
+          }
+          if (!b) {
+            const s = await getSettings(), kb = new InlineKeyboard();
+            for (const x of allBrands(s)) kb.text(`${x === d.brand ? "• " : ""}${brandName(s, x)}`, `mv:${id}:${x}`).row();
+            await ctx.editMessageReplyMarkup({ reply_markup: kb });
+            break;
+          }
+          const r = await moveDraft(id, b);
+          answer = r.message;
+          const now = (await getDraft(id))!;
+          // While its video is being made again there is nothing to approve: the new card has the buttons.
+          if (r.redrawing) await ctx.editMessageReplyMarkup();
+          else if (r.moved) await refreshDraftCard(ctx, now);
+          else await ctx.editMessageReplyMarkup({ reply_markup: draftKeyboard(now) });
+          break;
+        }
         case "pk": {
           const before = await getDraft(id);
           if (!before || !canReviewDraft(before.status)) {
@@ -662,23 +691,48 @@ export function getBot() {
           break;
         case "acc": {
           const chat = String(ctx.chat!.id), st = await getBotState(chat);
-          const format = st.data.format === "series" ? "series" : "reel";
-          if (!isBrand(a) || st.mode !== "look" || Date.now() - Number(st.data.at) > TOPIC_WAIT_MS) {
-            answer = `That question has expired. Send ${format === "series" ? "/story" : "/reel"} again.`;
+          const format = st.data.format === "series" ? "series" : "reel", topic = typeof st.data.topic === "string" ? st.data.topic : undefined;
+          const s = await getSettings();
+          if (!isBrand(s, a) || st.mode !== "look" || Date.now() - Number(st.data.at) > TOPIC_WAIT_MS) {
+            answer = `That question has expired. Send ${st.data.format === "new" || st.data.format === "add" ? `/${st.data.format}` : format === "series" ? "/story" : "/reel"} again.`;
             break;
           }
-          if (st.data.format === "new" && a === "tech") {
+          if (st.data.format === "add") {
             await setBotState(chat, "idle");
-            await newTech(ctx, typeof st.data.topic === "string" ? st.data.topic : undefined);
+            answer = await addContent(a, topic ?? "");
             break;
           }
-          await askReel(ctx, { format, topic: typeof st.data.topic === "string" ? st.data.topic : undefined, brand: a });
+          if (st.data.format === "new" && a === MAIN) {
+            await setBotState(chat, "idle");
+            await newPost(ctx, topic);
+            break;
+          }
+          if (st.data.format === "new" && brandSettings(s, a).kind === "info") {
+            await setBotState(chat, "look", { format: "new", topic: topic ?? null, brand: a, at: Date.now() });
+            await ctx.reply(`A post or a reel for ${brandName(s, a)}?`, { reply_markup: new InlineKeyboard().text("📝 Post", "mk:post").text("🎬 Reel", "mk:reel") });
+            break;
+          }
+          await askReel(ctx, { format, topic, brand: a });
+          break;
+        }
+        case "mk": {
+          const chat = String(ctx.chat!.id), st = await getBotState(chat), topic = typeof st.data.topic === "string" ? st.data.topic : undefined;
+          if (st.mode !== "look" || st.data.format !== "new" || !isBrand(await getSettings(), st.data.brand) || Date.now() - Number(st.data.at) > TOPIC_WAIT_MS) {
+            answer = "That question has expired. Send /new again.";
+            break;
+          }
+          if (a === "reel") {
+            await askReel(ctx, { format: "reel", topic, brand: st.data.brand });
+            break;
+          }
+          await setBotState(chat, "idle");
+          await newPost(ctx, topic, st.data.brand);
           break;
         }
         case "look": {
           const chat = String(ctx.chat!.id), st = await getBotState(chat);
-          const brand = isBrand(st.data.brand) ? st.data.brand : null;
-          if (!isLook(a) || !brand || !looksOf(brand).includes(a) || st.mode !== "look" || Date.now() - Number(st.data.at) > TOPIC_WAIT_MS) {
+          const s = await getSettings(), brand = isBrand(s, st.data.brand) ? st.data.brand : null;
+          if (!isLook(a) || !brand || !looksOf(s, brand).includes(a) || st.mode !== "look" || Date.now() - Number(st.data.at) > TOPIC_WAIT_MS) {
             answer = `That question has expired. Send ${st.data.format === "series" ? "/story" : "/reel"} again.`;
             break;
           }

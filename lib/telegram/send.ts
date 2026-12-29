@@ -5,6 +5,7 @@ import type { drafts } from "../db/schema";
 import { draftParts } from "../content/thread";
 import { LOOKS } from "../formats";
 import { brandName, SERVICE_NAMES } from "../brands";
+import { accountName, DEFAULT_SETTINGS } from "../settings";
 
 let _api: Api | null = null;
 export function tg() {
@@ -35,7 +36,7 @@ export function draftKeyboard(d: typeof drafts.$inferSelect) {
   const kb = new InlineKeyboard();
   d.variants.forEach((_, i) => kb.text(i === d.chosen && !d.editedText ? `• ${i + 1} •` : `${i + 1}`, `pk:${d.id}:${i}`));
   const where = d.destinations?.map(s => SERVICE_NAMES[s]).join(", ") ?? "Account defaults";
-  kb.row().text(`📍 ${where}`, `where:${d.id}`);
+  kb.row().text(`📍 ${where}`, `where:${d.id}`).text("🔀 Other account", `mv:${d.id}`);
   kb.row()
     .text("✅ Approve", `ap:${d.id}`)
     .text("⚡ Post now", `pn:${d.id}`)
@@ -51,12 +52,12 @@ export function draftKeyboard(d: typeof drafts.$inferSelect) {
   return kb;
 }
 
-export function draftCaption(d: typeof drafts.$inferSelect, extra?: string) {
+export function draftCaption(d: typeof drafts.$inferSelect, extra?: string, name = brandName(DEFAULT_SETTINGS, d.brand)) {
   const v = d.variants[d.chosen];
   const [text = "", ...thread] = draftParts(d);
   const s = v?.scores;
   const lines = [
-    `<b>Draft #${d.id}</b> · ${esc(brandName(d.brand))} · <i>${esc(d.format ?? "")}</i>${d.look ? ` · ${LOOKS[d.look].name}` : ""}${thread.length ? ` · 🧵 ${thread.length + 1} posts` : ""}${isDryRun() ? " · DRY RUN" : ""}`,
+    `<b>Draft #${d.id}</b> · ${esc(name)} · <i>${esc(d.format ?? "")}</i>${d.look ? ` · ${LOOKS[d.look].name}` : ""}${thread.length ? ` · 🧵 ${thread.length + 1} posts` : ""}${isDryRun() ? " · DRY RUN" : ""}`,
     "",
     esc(text) + (thread.length ? "\n" : ""),
     "",
@@ -78,19 +79,20 @@ export function draftCaption(d: typeof drafts.$inferSelect, extra?: string) {
 export async function sendDraftCard(d: typeof drafts.$inferSelect, extra?: string): Promise<number | null> {
   if (!optionalEnv("TELEGRAM_BOT_TOKEN") || !optionalEnv("TELEGRAM_CHAT_ID")) return null;
   const v = d.variants[d.chosen];
-  const caption = draftCaption(d, extra);
+  const name = await accountName(d.brand);
+  const caption = draftCaption(d, extra, name);
   const reply_markup = draftKeyboard(d);
   try {
     if (v?.videoUrl) {
       const m = await tg().sendVideo(ownerChatId(), new InputFile(new URL(v.videoUrl), "reel.mp4"), {
-        caption: photoCaption(d, caption), parse_mode: "HTML", reply_markup, width: 720, height: 1280, supports_streaming: true,
+        caption: photoCaption(d, caption, name), parse_mode: "HTML", reply_markup, width: 720, height: 1280, supports_streaming: true,
       });
       if (caption.length > 1024) await notify(caption, reply_markup);
       return m.message_id;
     }
     if (v?.assetUrl) {
       const m = await tg().sendPhoto(ownerChatId(), new InputFile(new URL(v.assetUrl)), {
-        caption: photoCaption(d, caption), parse_mode: "HTML", reply_markup,
+        caption: photoCaption(d, caption, name), parse_mode: "HTML", reply_markup,
       });
       if (caption.length > 1024) await notify(caption, reply_markup);
       return m.message_id;
@@ -104,21 +106,22 @@ export async function sendDraftCard(d: typeof drafts.$inferSelect, extra?: strin
 }
 
 // Never cut an HTML string mid-tag/entity to fit Telegram's photo caption limit.
-function photoCaption(d: typeof drafts.$inferSelect, caption: string) {
-  return caption.length <= 1024 ? caption : `<b>Draft #${d.id}</b>${d.brand === "tech" ? "" : ` · <b>${esc(brandName(d.brand))}</b>`} · Variant ${d.chosen + 1}\nFull draft details below.`;
+function photoCaption(d: typeof drafts.$inferSelect, caption: string, name: string) {
+  return caption.length <= 1024 ? caption : `<b>Draft #${d.id}</b> · <b>${esc(name)}</b> · Variant ${d.chosen + 1}\nFull draft details below.`;
 }
 
 /** A variant change must replace the media as well as the text. */
 export async function refreshDraftCard(ctx: Context, d: typeof drafts.$inferSelect) {
-  const caption = draftCaption(d);
+  const name = await accountName(d.brand);
+  const caption = draftCaption(d, undefined, name);
   const opts = { parse_mode: "HTML" as const, reply_markup: draftKeyboard(d) };
   const { assetUrl: image, videoUrl: video } = d.variants[d.chosen] ?? {};
   const message = ctx.callbackQuery?.message;
   try {
     if (video) {
-      await ctx.editMessageCaption({ caption: photoCaption(d, caption), ...opts });
+      await ctx.editMessageCaption({ caption: photoCaption(d, caption, name), ...opts });
     } else if (image) {
-      await ctx.editMessageMedia({ type: "photo", media: new InputFile(new URL(image)), caption: photoCaption(d, caption), parse_mode: "HTML" }, { reply_markup: opts.reply_markup });
+      await ctx.editMessageMedia({ type: "photo", media: new InputFile(new URL(image)), caption: photoCaption(d, caption, name), parse_mode: "HTML" }, { reply_markup: opts.reply_markup });
       if (caption.length > 1024) await notify(caption, opts.reply_markup);
     } else if (message && "photo" in message && message.photo) {
       // Telegram cannot turn a photo into a text-only message. Replace the card.

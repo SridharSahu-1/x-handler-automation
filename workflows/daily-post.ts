@@ -29,6 +29,7 @@ import {
   metricsStep,
   banditStep,
   publisherModeStep,
+  draftBrandStep,
   resolveTweetStep,
   askRatingStep,
   commentsStep,
@@ -151,7 +152,9 @@ export async function dailyPost(
         return { status: "skipped", draftId };
       }
       await markStep(draftId, "skipped");
-      if (ev.reason === "topic") plan = await planStep(undefined, opts.format, opts.role, opts.brand);
+      const brand = (await draftBrandStep(draftId)) ?? opts.brand;
+      if (ev.reason === "topic") plan = await planStep(undefined, opts.format, opts.role, brand);
+      else plan = { ...plan, brand };
       draftId = await buildDraft({ ...plan, look: opts.look }, kind);
       await presentStep(draftId, workflowRunId, token, manual ? null : timing.slot, opts.slotId);
       continue;
@@ -180,7 +183,7 @@ export async function dailyPost(
   await announcePostedStep(postId);
 
   // Learning loop. Each provider exposes different data, at different speeds.
-  const mode = await publisherModeStep(opts.brand);
+  const mode = await publisherModeStep(await draftBrandStep(draftId));
   if (mode === "xapi") {
     await liveWindowStep(postId);
     await sleep("15m");

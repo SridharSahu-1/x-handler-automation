@@ -5,13 +5,13 @@ import twitter from "twitter-text";
 import type { drafts } from "@/lib/db/schema";
 import { canReviewDraft } from "@/lib/draft-status";
 import { draftParts, joinThread, splitThread } from "@/lib/content/thread";
-import { brandName, SERVICE_NAMES } from "@/lib/brands";
+import { SERVICE_NAMES, type AccountView, type Service } from "@/lib/brands";
 import { Badge, Button } from "./ui";
-import { decideAction, pickVariant, saveEdit } from "@/app/(dashboard)/actions";
+import { decideAction, moveDraftAction, pickVariant, saveEdit, setDestinationsAction } from "@/app/(dashboard)/actions";
 
 type Draft = typeof drafts.$inferSelect;
 
-export function DraftCard({ d }: { d: Draft }) {
+export function DraftCard({ d, accounts, name, networks }: { d: Draft; accounts: AccountView[]; name: string; /** Every network its account is connected to. */ networks: Service[] }) {
   const v = d.variants[d.chosen];
   const [text, setText] = useState(joinThread(draftParts(d)));
   const [msg, setMsg] = useState("");
@@ -27,7 +27,7 @@ export function DraftCard({ d }: { d: Draft }) {
       <header className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted">
         <span className="font-mono">#{d.id}</span>
         <Badge tone={d.status}>{d.status}</Badge>
-        <span>{brandName(d.brand)}</span>·<span>{d.format}</span>
+        <span>{name}</span>·<span>{d.format}</span>
         {d.scheduledFor && <span>· slot {new Date(d.scheduledFor).toLocaleString()}</span>}
         <span>· {d.destinations?.map(s => SERVICE_NAMES[s]).join(", ") ?? "Account defaults"}</span>
         <span className="ml-auto">{new Date(d.createdAt).toLocaleString()}</span>
@@ -90,6 +90,19 @@ export function DraftCard({ d }: { d: Draft }) {
       )}
 
       {live && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <label className="flex items-center gap-2">
+            Account
+            <select className="rounded-lg border border-line bg-bg px-2 py-1 text-sm" disabled={pending} value={d.brand} onChange={(e) => { const to = e.target.value; run(() => moveDraftAction(d.id, to)); }}>
+              {!accounts.some((a) => a.id === d.brand) && <option value={d.brand}>{name}</option>}
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <WhereTo d={d} pending={pending} options={networks.filter((n) => n !== "instagram" || v?.assetUrl || v?.videoUrl)} onSave={(to) => run(() => setDestinationsAction(d.id, to))} />
+        </div>
+      )}
+
+      {live && (
         <div className="mt-3 flex flex-wrap gap-2">
           <Button variant="primary" disabled={pending} onClick={() => run(() => decideAction(d.id, { action: "approve" }))}>{d.status === "expired" || !d.hookToken ? "Approve and post" : "Approve for slot"}</Button>
           <Button disabled={pending} onClick={() => run(() => decideAction(d.id, { action: "approve", now: true }))}>Post now</Button>
@@ -113,6 +126,23 @@ export function DraftCard({ d }: { d: Draft }) {
         </details>
       )}
     </article>
+  );
+}
+
+/** The networks this one draft goes to: the account's usual ones, or exactly those ticked. */
+function WhereTo({ d, options, pending, onSave }: { d: Draft; options: Service[]; pending: boolean; onSave: (to: Service[] | null) => void }) {
+  if (!options.length) return <span className="text-xs text-muted">Not connected yet: set it up on the Accounts page.</span>;
+  const chosen = d.destinations;
+  return (
+    <fieldset className="flex flex-wrap items-center gap-3" disabled={pending}>
+      <legend className="sr-only">Where it is posted</legend>
+      <label className="flex items-center gap-1.5"><input type="checkbox" checked={!chosen} onChange={() => onSave(chosen ? null : options)} /> Usual networks</label>
+      {chosen && options.map((n) => (
+        <label key={n} className="flex items-center gap-1.5">
+          <input type="checkbox" checked={chosen.includes(n)} disabled={chosen.length === 1 && chosen[0] === n} onChange={() => onSave(chosen.includes(n) ? chosen.filter((x) => x !== n) : [...chosen, n])} /> {SERVICE_NAMES[n]}
+        </label>
+      ))}
+    </fieldset>
   );
 }
 

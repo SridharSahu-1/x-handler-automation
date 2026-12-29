@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, vi } from "vitest";
 // Workflows can't start outside the runtime in unit tests.
 vi.mock("workflow/api", () => ({ start: vi.fn(async () => ({ runId: "wrun_test" })), resumeHook: vi.fn() }));
 vi.mock("@/workflows/daily-post", () => ({ dailyPost: () => {} }));
+vi.mock("@/workflows/redraw", () => ({ redrawDraft: () => {} }));
 vi.mock("@/workflows/replies", () => ({ replySuggestions: () => {} }));
 
 const OWNER = 4242;
@@ -141,6 +142,36 @@ describe("telegram bot", () => {
       await bot.handleUpdate(msg("/accounts"));
       expect(lastText()).toContain("Tech &amp; News");
       expect(lastText()).toContain("not connected yet");
+    });
+
+    it("asks what to make for an information account", async () => {
+      const calls = await started();
+      await bot.handleUpdate(msg("/new why is petrol taxed twice"));
+      await tap("acc:whyclub");
+      expect(lastReply()).toContain("A post or a reel for 🤔 The Why Club?");
+      await tap("mk:post");
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: "why is petrol taxed twice", brand: "whyclub" }]);
+      await bot.handleUpdate(msg("/new"));
+      await tap("acc:whyclub");
+      await tap("mk:reel");
+      await tap("look:classic");
+      expect(calls.at(-1)![1]).toEqual([{ manual: true, forceTopic: undefined, format: "reel", look: "classic", brand: "whyclub" }]);
+    });
+
+    it("saves your own post for the account you tap, and gives a draft to another one", async () => {
+      const { db, schema } = await import("@/lib/db");
+      const { desc } = await import("drizzle-orm");
+      const newest = async () => (await db().select().from(schema.drafts).orderBy(desc(schema.drafts.id)).limit(1))[0];
+      await bot.handleUpdate(msg("/add Why do cats purr?"));
+      await tap("acc:whyclub");
+      const d = await newest();
+      expect(d).toMatchObject({ brand: "whyclub", variants: [{ text: "Why do cats purr?" }] });
+      await tap(`mv:${d.id}`);
+      expect(JSON.stringify(sent.findLast((x) => x.method === "editMessageReplyMarkup")?.payload)).toContain(`mv:${d.id}:comedy`);
+      await tap(`mv:${d.id}:comedy`);
+      expect((await newest()).brand).toBe("comedy");
+      await bot.handleUpdate(msg("/add tech straight to it"));
+      expect(await newest()).toMatchObject({ brand: "tech", variants: [{ text: "straight to it" }] });
     });
 
     it("forgets the style question when you do something else", async () => {

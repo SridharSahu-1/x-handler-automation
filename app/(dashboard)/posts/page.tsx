@@ -5,6 +5,7 @@ import { DeletePostButton } from "@/components/small-actions";
 import { postsWithMetrics } from "@/lib/queries";
 import { postUrl } from "@/lib/publisher";
 import { brandName } from "@/lib/brands";
+import { getSettings } from "@/lib/settings";
 
 export default function Page() {
   return (
@@ -19,7 +20,7 @@ export default function Page() {
 
 async function List() {
   await connection();
-  const posts = await postsWithMetrics();
+  const [s, posts] = await Promise.all([getSettings(), postsWithMetrics()]);
   if (!posts.length) return <Empty>Nothing posted yet.</Empty>;
   return (
     <div className="space-y-3">
@@ -28,7 +29,7 @@ async function List() {
           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted">
             <span className="font-mono">#{p.id}</span>
             <span>{new Date(p.postedAt).toLocaleString()}</span>
-            <span>{p.brand === "tech" ? p.pillar : brandName(p.brand)} · {p.format}</span>
+            <span>{p.brand === "tech" ? p.pillar : brandName(s, p.brand)} · {p.format}</span>
             {p.hasMedia && <Badge>image</Badge>}
             {p.deleted && <Badge tone="error">deleted</Badge>}
             <Badge>{p.provider}</Badge>

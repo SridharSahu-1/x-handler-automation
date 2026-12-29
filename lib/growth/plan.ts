@@ -2,13 +2,13 @@ import { inArray } from "drizzle-orm";
 import { db, schema } from "../db";
 import type { Settings } from "../settings";
 import { slotDate } from "../time";
-import { BRANDS, type Brand } from "../brands";
+import { brandName, MAIN, type Brand } from "../brands";
 import { dayKey, postResults, slotsForDay, timeStats, WINDOWS, rolesFor, chooseTimes, type Role, type WindowName } from "./times";
 
 export const ROLE_LABELS: Record<Role, string> = { news: "📰 Today's top story", mix: "🎲 Post from your mix", reel: "🎬 Reel" };
 
 /** The slot's label, with the account when it isn't the main one. */
-export const slotLabel = (r: { role: Role; brand: Brand }) => (r.brand === "tech" ? ROLE_LABELS[r.role] : `${BRANDS[r.brand].emoji} ${BRANDS[r.brand].name} reel`);
+export const slotLabel = (s: Pick<Settings, "brands">, r: { role: Role; brand: Brand }) => (r.brand === MAIN ? ROLE_LABELS[r.role] : `${brandName(s, r.brand)} ${r.role === "reel" ? "reel" : "post"}`);
 
 export type PlanRow = { brand: Brand; at: Date; role: Role; state: string; text: string | null };
 

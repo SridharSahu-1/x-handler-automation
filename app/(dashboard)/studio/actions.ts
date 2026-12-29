@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { SESSION_COOKIE, verifySession } from "@/lib/auth";
 import { isBrand } from "@/lib/brands";
+import { getSettings } from "@/lib/settings";
 import { fitsTweet } from "@/lib/content/length";
 import { db, schema } from "@/lib/db";
 import { localStudio, removeStudioFile } from "@/lib/studio/store";
@@ -68,7 +69,7 @@ export async function videoToDraft(input: { text: string; videoUrl: string; post
   const text = String(input.text).trim();
   if (!text) return no("Write the post's text first.");
   if (!fitsTweet(text)) return no("The text is over 280 characters.");
-  if (!isBrand(input.brand)) return no("Unknown account.");
+  if (!isBrand(await getSettings(), input.brand)) return no("Unknown account.");
   if (![input.videoUrl, input.posterUrl].every((u) => isStudioUrl(u, localStudio()))) return no("That video wasn't made here.");
   const [d] = await db().insert(schema.drafts).values({
     brand: input.brand, status: "pending", kind: "manual", format: "reel", topic: "3D studio", assetUrl: input.posterUrl,

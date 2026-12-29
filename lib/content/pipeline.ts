@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db";
-import { getSettings, type Format } from "../settings";
+import { getSettings, type Format, type Settings } from "../settings";
 import { isLight, isReel, PARTS, isCoreFormat, pickExtraFormat, storyLook, usesHinglish, type ExtraFormat, type Look } from "../formats";
 import { recentUnusedTrends, ensureFreshTrends, topStory, cultureNow, isHotSource, DESI_PILLAR, MUST_COVER } from "../trends";
 import { sameStory } from "../trends/stories";
@@ -16,11 +16,12 @@ import { renderAsset } from "../assets/render";
 import { storePng, storeFile } from "../assets/store";
 import { reelText } from "../video/script";
 import { isMock } from "../llm/mock";
+import { llmText } from "../llm";
 import { doctorReel } from "./reel-doctor";
 import type { Variant, SourceRef, AssetSpec, ReelSpec } from "../db/schema";
 import { tweetLength, MAX_TWEET } from "./length";
 import { log } from "../log";
-import { BRAND_NOTES, BRAND_THEMES, BRANDS, brandSettings, type Brand } from "../brands";
+import { brandNote, brandSettings, handleOf, MAIN, sideBrands, themesOf, type Brand } from "../brands";
 import { clip } from "../text";
 
 export type TopicPlan = {
@@ -96,6 +97,59 @@ async function unusedBuildNote(): Promise<string | null> {
   return n.text;
 }
 
+/** Every subject trends are sorted by: the main account's and each information account's. */
+export const allTopics = (s: Settings): string[] => [...new Set([...s.pillars, ...sideBrands(s).map((b) => brandSettings(s, b)).filter((x) => x.on && x.kind === "info").flatMap((x) => x.topics)])];
+
+/** Fresh stories nobody has covered yet, on any account: each account posts something different. */
+async function uncovered() {
+  const covered = await db().select({ topic: schema.drafts.topic }).from(schema.drafts).where(and(gte(schema.drafts.createdAt, new Date(Date.now() - 4 * 864e5)), inArray(schema.drafts.status, ["posted", "approved", "pending", "generating"])));
+  return (await recentUnusedTrends(20)).filter((t) => !covered.some((d) => d.topic && sameStory(d.topic, t.title)));
+}
+type Trend = Awaited<ReturnType<typeof uncovered>>[number];
+const claimTrend = (t: Trend) => db().update(schema.trends).set({ usedAt: new Date() }).where(eq(schema.trends.id, t.id));
+
+/** A timeless question worth answering when the news has nothing on an account's topics. Concrete, so it can be researched. */
+async function freshQuestion(topic: string, about: string, brand: Brand): Promise<string> {
+  const before = await db().select({ topic: schema.drafts.topic }).from(schema.drafts).where(eq(schema.drafts.brand, brand)).orderBy(desc(schema.drafts.id)).limit(30);
+  const asked = await llmText({
+    system: "You choose what a popular explainer page covers next. You like concrete questions with a surprising, well-documented answer.",
+    prompt: `The page is about: ${about}\nTODAY'S SUBJECT: ${topic}\n\nALREADY COVERED:\n${before.map((d) => `- ${d.topic}`).join("\n") || "- nothing yet"}\n\nGive one specific "why" or "how" question about today's subject that many people have wondered about. Not covered already, answerable from public sources, no politics, religion or medical advice. Output only the question, max 15 words.`,
+    temperature: 1,
+  }).catch(() => "");
+  const line = asked.trim().split("\n")[0]?.replace(/^["'\s-]+|["'\s]+$/g, "") ?? "";
+  return line ? clip(line, 160) : `Why something surprising happens in: ${topic}`;
+}
+
+/** What another account posts next. Information comes from the news on its topics, or a question about one; fiction from its situations. */
+async function planSide(s: Settings, brand: Brand, opts: { forceTopic?: string; format?: Format; role?: Role }): Promise<TopicPlan> {
+  const x = brandSettings(s, brand);
+  if (x.kind === "fiction") {
+    const format = opts.format === "series" ? "series" : opts.format === "meme" || (!opts.format && opts.role && opts.role !== "reel") ? "meme" : "reel";
+    return { brand, pillar: x.name, format, topic: opts.forceTopic ?? (await freshTheme(themesOf(x))), trendId: null, url: null, research: false };
+  }
+  const [last] = await db().select({ format: schema.drafts.format }).from(schema.drafts).where(and(eq(schema.drafts.status, "posted"), eq(schema.drafts.brand, brand))).orderBy(desc(schema.drafts.id)).limit(1);
+  const formats = x.formats.length ? x.formats : (["news"] as const);
+  const others = formats.filter((f) => f !== last?.format);
+  const format: Format = opts.format ?? (opts.role === "reel" ? "reel" : opts.role === "news" && formats.some((f) => f === "news") ? "news" : pick(others.length ? others : formats));
+  const topics = x.topics.length ? x.topics : [x.about || x.name];
+  if (opts.forceTopic) return { brand, pillar: pick(topics), format, topic: opts.forceTopic, trendId: null, url: opts.forceTopic.match(/https?:\/\/[^\s)]+/)?.[0] ?? null, research: true };
+  await ensureFreshTrends(allTopics(s));
+  const trends = await uncovered();
+  const desi = format === "meme" || format === "trending" ? trends.find((t) => t.pillar === DESI_PILLAR) : undefined;
+  if (format === "meme" && !desi) return { brand, pillar: DESI_PILLAR, format, topic: await freshTheme(INDIAN_MEME_THEMES), trendId: null, url: null };
+  const own = trends.filter((t) => t.pillar && x.topics.includes(t.pillar));
+  const tech = x.techNews ? trends.filter((t) => t.pillar !== DESI_PILLAR) : [];
+  const story = desi ?? topStory(own) ?? own[0] ?? topStory(tech);
+  // Its topics are wider than the news: one in three of its other posts answers a question instead.
+  if (story && (opts.role === "news" || format === "news" || desi || Math.random() < 2 / 3)) {
+    await claimTrend(story);
+    return { brand, pillar: story.pillar ?? pick(topics), format, topic: story.title, trendId: story.id, url: story.url };
+  }
+  const pillar = pick(topics);
+  // With no news there is nothing to report: the same subject, told as an explanation.
+  return { brand, pillar, format: format === "news" || format === "trending" ? "story" : format, topic: await freshQuestion(pillar, x.about, brand), trendId: null, url: null, research: true };
+}
+
 /**
  * Picks what to write about. With no format given, the mix in settings decides between a thread,
  * a trending take, a meme, a random thought, or (most days) a research post where the bandit picks
@@ -103,10 +157,7 @@ async function unusedBuildNote(): Promise<string | null> {
  */
 export async function planTopic(opts: { forceTopic?: string; format?: Format; role?: Role; brand?: Brand } = {}): Promise<TopicPlan> {
   const s = await getSettings();
-  if (opts.brand && opts.brand !== "tech") {
-    // Fiction: no trends, no research, always a reel.
-    return { brand: opts.brand, pillar: BRANDS[opts.brand].name, format: opts.format === "series" ? "series" : "reel", topic: opts.forceTopic ?? (await freshTheme(BRAND_THEMES[opts.brand])), trendId: null, url: null, research: false };
-  }
+  if (opts.brand && opts.brand !== MAIN) return planSide(s, opts.brand, opts);
   const extra: ExtraFormat | null = opts.format
     ? (["thread", "trending", "meme", "random", "build"].includes(opts.format) ? (opts.format as ExtraFormat) : null)
     : opts.forceTopic ? null : opts.role === "news" || opts.role === "reel" ? null : pickExtraFormat(s.mix);
@@ -127,12 +178,13 @@ export async function planTopic(opts: { forceTopic?: string; format?: Format; ro
     const seed = await freshTheme(r < 0.5 ? INDIAN_MEME_THEMES : r < 0.75 ? DESI_THEMES : EVERYDAY_THEMES);
     return { pillar: r < 0.5 ? DESI_PILLAR : pick(s.pillars), format: "random", topic: `Anything a real person would tweet today, everyday life or work. One idea to start from if nothing better comes: ${seed}`, trendId: null, url: null };
   }
-  await ensureFreshTrends(s.pillars);
-  // Stories already covered (even from another outlet) don't come back as a second post.
-  const covered = await db().select({ topic: schema.drafts.topic }).from(schema.drafts).where(and(gte(schema.drafts.createdAt, new Date(Date.now() - 4 * 864e5)), inArray(schema.drafts.status, ["posted", "approved", "pending", "generating"])));
-  const trends = (await recentUnusedTrends(20)).filter((t) => !covered.some((d) => d.topic && sameStory(d.topic, t.title)));
+  await ensureFreshTrends(allTopics(s));
+  // Subjects that only another account covers stay with it. One that shares the tech news shares it both ways.
+  const theirs = new Set(sideBrands(s).map((b) => brandSettings(s, b)).filter((x) => !x.techNews).flatMap((x) => x.topics));
+  // Stories already covered (even from another outlet, or by another account) don't come back as a second post.
+  const trends = (await uncovered()).filter((t) => !t.pillar || s.pillars.includes(t.pillar) || !theirs.has(t.pillar));
   const fromTrend = async (t: (typeof trends)[number], format: Format): Promise<TopicPlan> => {
-    await db().update(schema.trends).set({ usedAt: new Date() }).where(eq(schema.trends.id, t.id));
+    await claimTrend(t);
     return { pillar: t.pillar ?? pick(s.pillars), format, topic: t.title, trendId: t.id, url: t.url };
   };
   if (isReel(opts.format) || opts.role === "reel") {
@@ -163,7 +215,7 @@ export async function planTopic(opts: { forceTopic?: string; format?: Format; ro
     if (viral && Math.random() < 0.75) return fromTrend(viral, "meme");
     return { pillar: DESI_PILLAR, format: "meme", topic: await freshTheme(INDIAN_MEME_THEMES), trendId: null, url: null };
   }
-  const [last] = await db().select().from(schema.drafts).where(and(eq(schema.drafts.status, "posted"), eq(schema.drafts.brand, "tech"))).orderBy(desc(schema.drafts.id)).limit(1);
+  const [last] = await db().select().from(schema.drafts).where(and(eq(schema.drafts.status, "posted"), eq(schema.drafts.brand, MAIN))).orderBy(desc(schema.drafts.id)).limit(1);
   // The day's most important story comes before the learner's favourite topic: choosing the topic first
   // is how big news used to get missed. The news slot always takes it; other slots only if it's huge.
   const top = topStory(trends, opts.role === "news" ? 0 : MUST_COVER);
@@ -234,7 +286,8 @@ async function storyNote(d: { id: number; brand: Brand; topic: string | null; fo
 async function draftContext(d: { id: number; brand: Brand; topic: string | null; look: Look | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
   const s = await getSettings();
   const format = (d.format ?? "take") as Format;
-  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal, d.brand), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" || d.look === "pixel" ? LOOK_NOTES[d.look ?? "sets"] : "") + (d.brand === "tech" ? "" : `\n\n${BRAND_NOTES[d.brand]}`), acted: d.look === "film" || d.look === "pixel", hinglish: d.brand !== "tech" || usesHinglish(d.id, format, s.hinglishShare) };
+  const side = d.brand === MAIN ? null : brandSettings(s, d.brand);
+  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal, d.brand), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" || d.look === "pixel" ? LOOK_NOTES[d.look ?? "sets"] : "") + (side ? `\n\n${brandNote(side, d.brand, isReel(format))}` : ""), acted: d.look === "film" || d.look === "pixel", hinglish: side && side.language !== "mix" ? side.language === "hinglish" : usesHinglish(d.id, format, s.hinglishShare) };
 }
 
 /** Stage 1: opens the draft and gathers its sources. Returns the draft id. */
@@ -245,9 +298,9 @@ export async function researchDraft(plan: TopicPlan, kind: "daily" | "manual" | 
     .set({ status: "failed", error: "Interrupted before it finished.", updatedAt: new Date() })
     .where(and(eq(schema.drafts.status, "generating"), lt(schema.drafts.updatedAt, new Date(Date.now() - STALE_MS))));
   // Most posts are professional takes on the topic; only an occasional one may use the author's own work.
-  const personal = plan.format === "build" || (!isLight(plan.format) && !isReel(plan.format) && Math.random() < (await getSettings()).personalShare);
-  const brand = plan.brand ?? "tech", s = await getSettings();
-  const usual = brand === "tech" ? s.reelLook : brandSettings(s, brand).look;
+  const brand = plan.brand ?? MAIN, s = await getSettings();
+  const personal = brand === MAIN && (plan.format === "build" || (!isLight(plan.format) && !isReel(plan.format) && Math.random() < s.personalShare));
+  const usual = brand === MAIN ? s.reelLook : brandSettings(s, brand).look;
   const [draft] = await db()
     .insert(schema.drafts)
     .values({ brand, kind, pillar: plan.pillar, format: plan.format, topic: plan.topic, trendId: plan.trendId, status: "generating", personal, look: plan.format === "series" ? storyLook(plan.look) : plan.format === "reel" ? (plan.look ?? usual) : null })
@@ -586,11 +639,47 @@ async function fetchClips(v: Variant): Promise<(Uint8Array | null)[] | undefined
   }));
 }
 
+/** Draws the reel into its variant: the video, its cover, and the name it ends with. Throws when it can't. */
+async function drawReel(d: Awaited<ReturnType<typeof loadDraft>>, v: Variant, spec: ReelSpec, handle: string) {
+  const { renderReel } = await import("../video/render");
+  const voice = v.film ? null : await recordedVoice(v);
+  v.voiceless = !v.film && !voice;
+  const acted = v.film ? await filmedReel(v.film, spec, d.id) : await pixelReel(v, spec, d.id, voice);
+  const r = acted ?? (d.look === "classic" ? await classicReel(spec, { seed: d.id, handle, voice }) : await renderReel(spec, { seed: d.id, handle, voice, clips: await fetchClips(v) }));
+  v.assetUrl = await storePng(r.poster, `reel-${d.id}`);
+  v.videoUrl = await storeFile(r.mp4, `reel-${d.id}.mp4`, "video/mp4");
+  // Films and pixel stories don't show a name, so they suit any account.
+  if (acted) delete v.handle;
+  else v.handle = handle;
+  await log("video", `reel for draft ${d.id}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${v.voiceless ? "music only" : "with voice"}`);
+}
+
+/** Whether a draft's video ends with another name than its account's, or is missing. */
+export function needsRedraw(d: { look: Look | null }, v: Variant | undefined, handle: string): boolean {
+  if (v?.asset?.kind !== "reel") return false;
+  if (!v.videoUrl) return true;
+  return !v.film && !(d.look === "pixel" && v.pixel) && v.handle !== handle;
+}
+
+/**
+ * Draws a draft's reel again with its account's name on it. False when the draft was closed or moved
+ * again meanwhile: whoever moved it has asked for its own.
+ */
+export async function redrawReel(draftId: number): Promise<boolean> {
+  const d = await loadDraft(draftId);
+  const v = d.variants[d.chosen];
+  if (v?.asset?.kind !== "reel") return false;
+  await drawReel(d, v, v.asset, handleOf(await getSettings(), d.brand));
+  const [saved] = await db().update(schema.drafts).set({ variants: d.variants, assetUrl: v.assetUrl ?? null, updatedAt: new Date() })
+    .where(and(eq(schema.drafts.id, draftId), eq(schema.drafts.brand, d.brand), inArray(schema.drafts.status, ["pending", "approved", "expired"]))).returning({ id: schema.drafts.id });
+  return !!saved;
+}
+
 /** Stage 6: best variant first, source link, images, hand over for approval. */
 export async function finishDraft(draftId: number) {
   const d = await loadDraft(draftId);
   const s = await getSettings();
-  const handle = d.brand === "tech" ? s.xHandle : brandSettings(s, d.brand).handle;
+  const handle = handleOf(s, d.brand);
   // Jokes and one-liners don't cite sources: a link would kill the joke and the reach.
   const source = isLight(d.format) || isReel(d.format) ? undefined : d.sources[0]?.url;
   const ranked = [...d.variants].sort((a, b) => rank(b) - rank(a));
@@ -608,7 +697,6 @@ export async function finishDraft(draftId: number) {
     if (!v.asset || v.assetUrl) continue;
     if (v.asset.kind === "reel") {
       try {
-        const { renderReel } = await import("../video/render");
         // `source` shows the article itself: its real site and headline, never the model's retelling.
         const cited = d.sources[0];
         for (const sc of v.asset.scenes) {
@@ -617,12 +705,7 @@ export async function finishDraft(draftId: number) {
           else delete sc.show;
         }
         if (v.asset.style === "story") v.asset.part = { n: (await earlierParts(d)).length + 1, of: PARTS };
-        const voice = v.film ? null : await recordedVoice(v);
-        v.voiceless = !v.film && !voice;
-        const r = v.film ? await filmedReel(v.film, v.asset, draftId) : (await pixelReel(v, v.asset, draftId, voice)) ?? (d.look === "classic" ? await classicReel(v.asset, { seed: draftId, handle, voice }) : await renderReel(v.asset, { seed: draftId, handle, voice, clips: await fetchClips(v) }));
-        v.assetUrl = await storePng(r.poster, `reel-${draftId}`);
-        v.videoUrl = await storeFile(r.mp4, `reel-${draftId}.mp4`, "video/mp4");
-        await log("video", `reel for draft ${draftId}: ${r.seconds}s, ${(r.mp4.length / 1e6).toFixed(1)} MB, ${v.voiceless ? "music only" : "with voice"}`);
+        await drawReel(d, v, v.asset, handle);
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         await log("video", `reel render failed: ${why}`, { level: "error" });

@@ -90,14 +90,24 @@ So the content aims for saves, shares and replies, and the gates reject anything
 
 ### Accounts
 
-The app can post for several accounts, one audience each (`lib/brands.ts`). **Tech & News** is the main one: everything on the Settings page is
-about it. **Desi Comedy** only makes skits (Pixel story, 3D sets or 3D actors), from its own list of situations, without news or research.
+One app, any number of accounts, each with its own content. **Tech & News** is the main one: everything on the Settings page is about it.
+**The Why Club** (information and tech news) and **Desi Comedy** (invented skits) are there from the start, and you add or remove others on Dashboard > Accounts.
 
-- Connect one on Dashboard > Accounts: pick its Buffer channels (X, Threads, Instagram, any of them), then turn on daily reels.
-- A draft can only go to the channels picked for its account. Until there is one, `/reel` still makes previews, and approving says it isn't connected.
-- The main account's Threads channel is remembered the first time it's found, and if there are several to choose from, nothing is posted to Threads until you pick.
-- Buffer's free plan holds 3 channels. For more, connect the other account in a second Buffer account and set `BUFFER_API_KEY_COMEDY`.
-- `/reel` and `/story` ask which account first. Use /add tech Your text or /add comedy Your text to save a manual draft. Tap Account defaults on the Telegram draft to choose a channel or combination for that draft. Daily plans default to three slots per enabled account. Unanswered daily drafts publish at the slot when they pass the quality checks. `/accounts` shows what's connected, and `/stats` splits the numbers by account.
+For each account you choose:
+
+- **Channels**: its X, Threads and Instagram channels in Buffer, and which of them get its posts and which its reels. The Why Club sends posts to all of them and reels only to Instagram.
+- **Content**: information (researched posts and reels about your topics, with the kinds of post you tick) or comedy (invented scenes), the language, and your own instructions for the writer.
+- **Reels**: the style, and the handle shown at the end of Classic and 3D sets reels. The main account's is your X handle until you change it on its card.
+- **Rhythm**: posts and reels per day (up to 3 together) and, if you like, fixed times. It has to be switched on; until then you can only make drafts by hand.
+
+Good to know:
+
+- A channel belongs to one account. To give one of the main account's to another, set it to "Not used" on the main card first.
+- A news story is used by one account only, so they never post the same thing.
+- Buffer's free plan holds 3 channels. For more, connect the account in a second Buffer account and set `BUFFER_API_KEY_<ID>`; its card shows the exact name.
+- In Telegram, `/new`, `/add`, `/reel` and `/story` ask which account. On every draft, 📍 picks the networks and 🔀 gives it to another account; a reel that shows a handle is then made again with the new one before it can be approved. The Drafts page has the same controls.
+- Instagram needs an image or a video, so a post without one skips it.
+- Unanswered daily drafts publish at their slot when they pass the quality checks. `/accounts` shows what's connected, and `/stats` splits the numbers by account.
 
 ### Pick a style
 

@@ -8,14 +8,16 @@ import { start } from "workflow/api";
 import { SESSION_COOKIE, verifySession, createSession, safeEqual } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { setSetting, getSettings, type Settings } from "@/lib/settings";
-import { addContent, decide, editDraft, deletePost } from "@/lib/actions/drafts";
+import { addContent, decide, editDraft, deletePost, setDestinations } from "@/lib/actions/drafts";
+import { moveDraft } from "@/lib/actions/move";
+import { allTopics } from "@/lib/content/pipeline";
 import { applyProfileChange, proposeProfile, proposeBanner } from "@/lib/actions/profile";
 import { collectTrends } from "@/lib/trends";
 import { llmText } from "@/lib/llm";
 import { WRITER_SYSTEM, FORMAT_GUIDES } from "@/lib/content/prompts";
 import { writerContext } from "@/lib/content/voice";
 import { FORMATS, type Format } from "@/lib/settings";
-import { BRAND_DEFAULTS, brandName, brandSettings, isBrand, isConnected, isSideBrand, looksOf, SERVICES, SERVICE_NAMES, type BrandSettings, type Channels } from "@/lib/brands";
+import { allBrands, brandName, brandSettings, handleOf, idTaken, INFO_DEFAULTS, isBrand, isConnected, isKind, KINDS, LANGUAGES, MAIN, NO_CHANNEL, POST_FORMATS, SERVICES, SERVICE_NAMES, sideBrands, type BrandSettings, type Channels, type Language, type PostFormat } from "@/lib/brands";
 import { bufferChannels, claimMain, hasBuffer, mainIds } from "@/lib/publisher/buffer";
 import { EXTRA_FORMATS, isFormat, isLook, type Look } from "@/lib/formats";
 import { dailyPost } from "@/workflows/daily-post";
@@ -61,9 +63,23 @@ export async function saveEdit(draftId: number, text: string) {
   return msg;
 }
 
+export async function moveDraftAction(draftId: number, brand: string) {
+  await guard();
+  const { message } = await moveDraft(draftId, brand);
+  revalidatePath("/drafts");
+  return message;
+}
+
+export async function setDestinationsAction(draftId: number, services: string[] | null) {
+  await guard();
+  const message = await setDestinations(draftId, services && SERVICES.filter((x) => services.includes(x)));
+  revalidatePath("/drafts");
+  return message;
+}
+
 export async function saveContent(brand: string, text: string) {
   await guard();
-  if (!isBrand(brand)) return "Unknown account.";
+  if (!isBrand(await getSettings(), brand)) return "Unknown account.";
   const message = await addContent(brand, text);
   revalidatePath("/drafts");
   return message;
@@ -71,7 +87,8 @@ export async function saveContent(brand: string, text: string) {
 
 export async function newDraft(topic?: string, format?: string, look?: string, brand?: string) {
   await guard();
-  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined, format: isFormat(format) ? format : undefined, ...(isLook(look) ? { look } : {}), ...(isSideBrand(brand) ? { brand } : {}) }]);
+  const side = brand !== MAIN && isBrand(await getSettings(), brand) ? brand : undefined;
+  const run = await start(dailyPost, [{ manual: true, forceTopic: topic || undefined, format: isFormat(format) ? format : undefined, ...(isLook(look) ? { look } : {}), ...(side ? { brand: side } : {}) }]);
   revalidatePath("/drafts");
   return run.runId;
 }
@@ -125,12 +142,41 @@ export async function saveSettings(formData: FormData) {
   revalidatePath("/", "layout");
 }
 
-/** Saves another account's channels, times and style. Says what's wrong instead of saving half of it. */
+/** Adds an account, switched off and not connected: its card on the page has the rest. */
+export async function addAccount(_: string, formData: FormData): Promise<string> {
+  await guard();
+  const name = String(formData.get("name") ?? "").trim().slice(0, 40), kind = formData.get("kind");
+  if (!name || !isKind(kind)) return "Give the account a name.";
+  const s = await getSettings();
+  if (allBrands(s).some((b) => brandSettings(s, b).name.toLowerCase() === name.toLowerCase())) return "There is already an account with that name.";
+  // Short and plain: it travels in Telegram buttons, commands and env names.
+  const base = name.toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]/g, "").slice(0, 14) || "account";
+  let id = base;
+  for (let n = 2; id === "default" || idTaken(s, id); n++) id = `${base}${n}`;
+  await setSetting("brands", { ...s.brands, [id]: { ...(kind === "info" ? INFO_DEFAULTS : {}), name, kind } });
+  revalidatePath("/", "layout");
+  return `${name} added. Set it up below.`;
+}
+
+/** Takes an account off the app and frees its channels. What it already posted stays listed under its name. */
+export async function removeAccount(brand: string): Promise<void> {
+  await guard();
+  const s = await getSettings();
+  if (!sideBrands(s).includes(brand)) return;
+  await setSetting("brands", { ...s.brands, [brand]: { ...s.brands[brand], archived: true, on: false, channels: {} } });
+  revalidatePath("/", "layout");
+}
+
+/** Saves an account's channels, content, times and style. Says what's wrong instead of saving half of it. */
 export async function saveBrand(_: string, formData: FormData): Promise<string> {
   await guard();
-  const brand = formData.get("brand");
-  if (!isBrand(brand)) return "Unknown account.";
-  const s = await getSettings();
+  const brand = formData.get("brand"), s = await getSettings();
+  if (!isBrand(s, brand)) return "Unknown account.";
+  const text = (k: string, max: number) => String(formData.get(k) ?? "").trim().slice(0, max);
+  const lines = (k: string) => [...new Set(text(k, 4000).split("\n").map((x) => x.trim().slice(0, 200)).filter(Boolean))].slice(0, 40);
+  const count = (k: string) => Math.min(3, Math.max(0, Math.floor(Number(formData.get(k))) || 0));
+  const typed = text("handle", 60).replace(/^@/, "");
+  if (typed && !/^[\w.]{1,40}$/.test(typed)) return "Not saved: a handle has only letters, numbers, dots and underscores.";
   let list: Awaited<ReturnType<typeof bufferChannels>>;
   try {
     list = hasBuffer(brand) ? await bufferChannels(brand) : [];
@@ -141,37 +187,68 @@ export async function saveBrand(_: string, formData: FormData): Promise<string> 
   for (const service of SERVICES) {
     const id = String(formData.get(service) ?? "");
     if (!id) continue;
+    if (brand === MAIN && service !== "twitter" && id === NO_CHANNEL) {
+      channels[service] = id;
+      continue;
+    }
     if (!list.some((c) => c.id === id && c.service === service)) return `Not saved: that ${SERVICE_NAMES[service]} channel isn't connected in Buffer any more. Reload this page.`;
     channels[service] = id;
   }
-  if (!isSideBrand(brand)) {
-    const theirs = Object.values(s.brands).flatMap((b) => Object.values(b?.channels ?? {}));
-    if (Object.values(channels).some((id) => theirs.includes(id))) return "Not saved: another account already uses that channel.";
+  for (const other of sideBrands(s)) {
+    if (other !== brand && Object.values(brandSettings(s, other).channels).some((id) => Object.values(channels).includes(id))) return `Not saved: another account already uses that channel (${brandName(s, other)}).`;
+  }
+  if (brand === MAIN) {
     await setSetting("mainChannels", channels);
-    revalidatePath("/accounts");
+    // Untouched, it keeps following your X handle.
+    if (formData.has("handle") && typed !== handleOf(s, MAIN)) await setSetting("brands", { ...s.brands, [MAIN]: { ...s.brands[MAIN], handle: typed } });
+    revalidatePath("/", "layout");
     return "Saved.";
   }
-  if (isConnected({ ...BRAND_DEFAULTS, channels })) {
+  if (isConnected({ channels })) {
     const unclear = hasBuffer() ? await claimMain() : null;
     if (unclear) return `Not saved. ${unclear}.`;
   }
   const main = await mainIds();
   const mine = Object.entries(channels).find(([, id]) => main.has(id));
-  if (mine) return `Not saved: that ${SERVICE_NAMES[mine[0] as keyof Channels]} channel belongs to ${brandName("tech")}.`;
-  const look = formData.get("look");
+  if (mine) return `Not saved: that ${SERVICE_NAMES[mine[0] as keyof Channels]} channel belongs to ${brandName(s, MAIN)}. Set it to "Not used" there first.`;
+  const before = brandSettings(s, brand);
+  const look = formData.get("look"), language = formData.get("language");
+  const kind = isKind(formData.get("kind")) ? (formData.get("kind") as BrandSettings["kind"]) : before.kind;
+  const looks: readonly Look[] = KINDS[kind].looks;
+  // A channel is usually called by its handle, so that is what an empty field means.
+  const named = (["instagram", "threads", "twitter"] as const).flatMap((k) => list.find((c) => c.id === channels[k])?.name.replace(/^@/, "") ?? []).find((n) => /^[\w.]{1,40}$/.test(n));
   const next: BrandSettings = {
-    ...brandSettings(s, brand),
+    ...before,
+    name: text("name", 40) || before.name,
+    emoji: text("emoji", 8) || before.emoji,
+    about: text("about", 400),
+    kind,
+    topics: lines("topics"),
+    formats: formData.has("formats") ? (Object.keys(POST_FORMATS) as PostFormat[]).filter((f) => formData.getAll("formats").includes(f)) : before.formats,
+    techNews: formData.get("techNews") === "on",
+    language: Object.hasOwn(LANGUAGES, String(language)) ? (language as Language) : before.language,
+    notes: text("notes", 1500),
     on: formData.get("on") === "on",
-    perDay: Math.min(3, Math.max(1, Math.floor(Number(formData.get("perDay"))) || 3)),
+    postsPerDay: count("postsPerDay"),
+    perDay: count("perDay"),
     times: [...new Set(String(formData.get("times") ?? "").match(/\b([01]\d|2[0-3]):[0-5]\d\b/g) ?? [])].sort().filter((t) => t >= "07:00").slice(0, 3),
-    ...(isLook(look) && looksOf(brand).includes(look) ? { look } : {}),
-    handle: String(formData.get("handle") ?? "").trim().replace(/^@/, "").slice(0, 40),
+    look: isLook(look) && looks.includes(look) ? look : looks.includes(before.look) ? before.look : looks[0],
+    handle: typed || named || "",
     channels,
+    posts: SERVICES.filter((x) => formData.getAll("posts").includes(x)),
+    reels: SERVICES.filter((x) => formData.getAll("reels").includes(x)),
   };
-  if (next.on && !isConnected(next)) return "Not saved: pick at least one channel before turning on daily reels.";
+  if (next.postsPerDay + next.perDay > 3) return "Not saved: 3 posts and reels a day is the most, together. More compete with each other and use up the free AI limits.";
+  const reaches = (services: readonly (keyof Channels)[]) => services.some((x) => channels[x]);
+  if (next.on) {
+    if (!isConnected(next)) return "Not saved: pick at least one channel before turning on daily posting.";
+    if (!next.postsPerDay && !next.perDay) return "Not saved: choose how many posts or reels a day.";
+    if (next.postsPerDay && !reaches(next.posts)) return "Not saved: its posts go to no connected channel. Tick a network for posts, or set posts per day to 0.";
+    if (next.perDay && !reaches(next.reels)) return "Not saved: its reels go to no connected channel. Tick a network for reels, or set reels per day to 0.";
+  }
   await setSetting("brands", { ...s.brands, [brand]: next });
   revalidatePath("/", "layout");
-  return next.on ? "Saved. Daily reels start with tomorrow's plan." : "Saved.";
+  return next.on ? "Saved. Daily posting starts with tomorrow's plan." : "Saved.";
 }
 
 /** Shares can't add up to more than 100%: scale them down proportionally if they do. */
@@ -216,7 +293,7 @@ export async function playground(format: string, topic: string) {
 
 export async function refreshTrends() {
   await guard();
-  await collectTrends((await getSettings()).pillars);
+  await collectTrends(allTopics(await getSettings()));
   revalidatePath("/trends");
 }
 
