@@ -31,6 +31,12 @@ Vercel Cron (daily, ~05:30 IST)
 4× a day: reply radar finds fresh posts in your niche and drafts replies for YOU to post (never automated). Weekly: digest.
 ```
 
+## 3D Studio
+
+`/studio` dresses uploaded 3D characters and films them, all in your browser. Upload a character as GLB (with or without its own animations), then add dresses, hairstyles, movements (any GLB with an animated person) and background pictures. Clothes are fitted to the body and tied to its bones automatically; the sliders correct the rest. Save the result as a look, make a 1080×1920 MP4 (optionally with a sound file) and send it to Drafts. Nothing is posted until you approve it there.
+
+It works best when the character's body, hair and clothes are separate parts, with Mixamo, Blender, Character Creator, VRM or MakeHuman bones. Files go to your Blob store and are up to 150 MB each. Check the licence of what you upload: many free models need a credit in the post.
+
 ## The daily plan: 3 posts at the best times
 
 | Slot | Starts as | What goes in it |

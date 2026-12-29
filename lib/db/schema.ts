@@ -1,6 +1,7 @@
 import type { Brand } from "../brands";
 import type { Look } from "../formats";
 import type { Direction } from "../video/pixel/board";
+import type { LookConfig, StudioKind } from "../studio/types";
 import {
   pgTable,
   primaryKey,
@@ -303,3 +304,23 @@ export const apiUsage = pgTable(
   },
   (t) => [primaryKey({ columns: [t.api, t.hour] })],
 );
+
+/** Files you upload for the 3D studio: characters, dresses, hair, movements and backgrounds. */
+export const studioFiles = pgTable("studio_files", {
+  id: serial("id").primaryKey(),
+  kind: text("kind").$type<StudioKind>().notNull(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  size: integer("size").default(0).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+/** A character with everything it wears, saved to use again. */
+export const studioLooks = pgTable("studio_looks", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  characterId: integer("character_id").notNull(),
+  config: jsonb("config").$type<LookConfig>().notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});

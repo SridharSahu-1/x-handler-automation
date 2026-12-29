@@ -1,8 +1,8 @@
 """One of the girls. ARGS = name[|save]"""
 NAME=ARGS.split("|")[0]
 LOOK=dict(
- riya=dict(tone="#dd9f7c",lips="#c2433f",blush="#e07a63",hair=("#1d100b","#4a2413"),style="long",eye=(.985,1.1,.50),outfit="casual"),
- naina=dict(tone="#e0a583",lips="#a80f22",blush="#dd6f60",hair=("#100b0a","#2c1813"),style="side",eye=(.985,1.1,.36),outfit="gown"),
+ riya=dict(tone="#dd9f7c",lips="#c4505a",blush="#e07a63",hair=("#331a0e","#8a4a22"),style="half",eye=(.995,1.15,.70),outfit="kurti"),
+ naina=dict(tone="#e0a583",lips="#a80f22",blush="#dd6f60",hair=("#17100e","#4a2a20"),style="sweep",eye=(.995,1.15,.50),outfit="gown"),
  simran=dict(tone="#da9a74",lips="#b83a4c",blush="#db7460",hair=("#2a140b","#6b3617"),style="pony",eye=(.995,1.15,.62),outfit="lehenga"))[NAME]
 s=openc("rain"); studio(s); rig=bpy.data.objects["RIG-rain"]; O=bpy.data.objects; col=bpy.data.collections["rain-geometry"]
 def hide(*N):
@@ -10,7 +10,8 @@ def hide(*N):
         o=O[n]
         if o.animation_data: [o.driver_remove(f.data_path) for f in list(o.animation_data.drivers) if "hide" in f.data_path]
         o.hide_render=True
-casual=LOOK["outfit"]=="casual"
+casual=LOOK["outfit"]=="kurti"      # jeans and shoes stay on under the kurti
+if casual: hide("GEO-rain-top")
 hide("GEO-rain-scarf","GEO-rain-hair_ponytail","GEO-rain-hairband")
 body=O["GEO-rain-body" if casual else "GEO-rain-body_nomask"]; bn=O["GEO-rain-body_nomask"]
 if not casual:
@@ -73,7 +74,29 @@ def head_lock(k,part,sg,f,lay,L,wid,wave,ph,over=0):
     if f<.36: g=f/.36; K+=[(sg*(.110+.004*lay),Y-.004,1.42),(sg*(.104+.010*g),-.050+.03*g,1.33),(sg*(.085+.045*g),-.115+.02*g,1.22),(sg*(.080+.050*g),-.135,1.12),(sg*(.082+.045*g),-.130,L)]
     else: g=(f-.36)/.64; q=(1-g)**.8; K+=[(sg*.112*q,.05+.075*g,1.42),(sg*.105*q,.085+.03*g,1.31),(sg*.118*q,.115,1.20),(sg*.122*q,.125,1.10),(sg*.115*q,.120,L)]
     tress(k,K,wid,wave,2.6,ph)
-if st in("long","side"):
+def gather(n,ring0,path,r,wid,wave,fr,end):
+    """A thick bundle of locks along `path`: glossy waves that move together, rounded at the ends."""
+    global k
+    for j in range(n):
+        a=j/n*2*np.pi; q=r*(1 if j%2 else .45); ox,oz=q*math.cos(a),q*math.sin(a); K=[(x+ox*g,y+oz*g*.8,z+oz*g*.35) for (x,y,z),g in path]; K[-1]=(K[-1][0],K[-1][1],end+R.uniform(-.02,.02)); tress(k,K,wid,wave,fr,.35*math.sin(a)); k+=1
+def frame_face():
+    global k
+    for sg in(1,-1):
+        for j in range(2): tress(k,[(sg*.070,-.098,1.560),(sg*(.098+.004*j),-.082+.012*j,1.50),(sg*.106,-.066+.012*j,1.43),(sg*.100,-.066+.01*j,1.37),(sg*.094,-.070,1.315-.02*j)],.0085,.009,1.5,j); k+=1
+if st=="half":      # half up: swept off the face like Simran's, long soft waves behind and over the shoulders
+    for lay in range(2):
+        for sg in(1,-1):
+            for j in range(7):
+                f=.42+.58*(j+.5*lay)/6.5; az=math.radians(64+112*f); X,Y=sg*math.sin(az),-math.cos(az); o=.100+.010*(1-lay); q=max(0,1-(f-.42)/.58)**.7
+                tress(k,[(X*.090,.012+Y*.105,1.545),(X*o,.012+Y*(o+.022),1.48),(X*(o+.004),.02+Y*(o+.020),1.41),(sg*(.040+.085*q),.075+.05*(1-q),1.31),(sg*(.040+.100*q),.115,1.20),(sg*(.035+.100*q),.120,1.06+.03*lay+R.uniform(-.015,.015))],.027,.016,2.1,.5*sg+.4*lay); k+=1
+    for sg in(1,-1):
+        for j in range(4): tress(k,[(sg*.080,.060+.012*j,1.50),(sg*.098,.056+.010*j,1.42),(sg*.104,.000+.010*j,1.33),(sg*(.098+.008*j),-.095+.008*j,1.225),(sg*(.090+.012*j),-.125,1.13),(sg*(.082+.010*j),-.125,1.055+.018*j)],.021,.015,2.1,.5*sg+.25*j); k+=1
+elif st=="sweep":    # everything over one shoulder, in big glamorous waves
+    cap.data.transform(Matrix.Scale(-1,4,(1,0,0))); cap.data.flip_normals()
+    for j in range(6): a=j/5; tress(k,[(-.085+.03*a,.05+.03*a,1.50-.03*a),(-.075+.04*a,.105,1.43-.02*a),(.0+.02*a,.128,1.385-.012*a),(.070,.095,1.365),(.105,.040,1.33)],.022,.004,1,0); k+=1
+    gather(16,0,[((.060,.085,1.42),.7),((.105,.050,1.35),1.0),((.118,-.035,1.285),1.25),((.108,-.110,1.20),1.5),((.098,-.140,1.10),1.6),((.085,-.140,.99),1.1)],.030,.024,.020,2.2,.985)
+    for j in range(3): tress(k,[(-.070,-.098,1.560),(-.100-.003*j,-.080+.012*j,1.50),(-.108,-.060+.012*j,1.44),(-.104,-.050+.01*j,1.385),(-.098,-.055,1.34-.015*j)],.0095,.010,1.5,j); k+=1
+elif st in("long","side"):
     cap.scale=(1,1,1); C_=coords(cap); cc=np.array([0,.004,1.515]); shift(cap,(C_-cc)*(-.075-.20*ss(.02,-.07,C_[:,1]))[:,None])
     import bmesh; q=bmesh.new(); q.from_mesh(cap.data); bmesh.ops.delete(q,geom=[v for v in q.verts if v.co.y<-.035],context='VERTS'); q.to_mesh(cap.data); q.free()      # the short hair becomes the under-layer
     pts=[];pol=[]
@@ -97,7 +120,7 @@ def ring(name,c,axis,R0,r0,mt,bone):
     a=np.linspace(0,2*np.pi,48,endpoint=False)[:,None]; b=np.linspace(0,2*np.pi,10,endpoint=False)[None]; P0=np.stack([(R0+r0*np.cos(b))*np.cos(a),(R0+r0*np.cos(b))*np.sin(a),r0*np.sin(b)*np.ones_like(a)],-1); G=P0@np.array(Vector((0,0,1)).rotation_difference(Vector(axis)).to_matrix()).T+np.array(c); bone_weight(grid(name,np.concatenate([G,G[:1]],0),mt,col,True),rig,bone)
 hx=coords(h)
 for sd,sg in(("L",1),("R",-1)):
-    e=hx[(hx[:,0]*sg>.095)&(hx[:,2]<1.46)&(hx[:,2]>1.39)]; lo=e[np.argmin(e[:,2])]; q=.017 if casual else .012; ring("hoop"+sd,lo+V(sg*.004,-.002,-q),(1,.25*sg,0),q,.0016,gd,"DEF-Head")
+    e=hx[(hx[:,0]*sg>.095)&(hx[:,2]<1.46)&(hx[:,2]>1.39)]; lo=e[np.argmin(e[:,2])]; q=.012; ring("hoop"+sd,lo+V(sg*.004,-.002,-q),(1,.25*sg,0),q,.0016,gd,"DEF-Head")
 # --- clothes
 def shell(name,off,keep):
     b=bn.copy(); b.data=bn.data.copy(); b.name=name; b.hide_render=False; b.hide_viewport=False; col.objects.link(b); N=np.empty(len(P)*3); bn.data.vertices.foreach_get("normal",N); rest_attr(b,P); shift(b,N.reshape(-1,3)*off)
@@ -107,13 +130,17 @@ def shell(name,off,keep):
     for p in b.data.polygons: p.material_index=0
     return b
 btree=BVHTree.FromPolygons([tuple(p) for p in P],[tuple(p.vertices) for p in bn.data.polygons])
-def skirt(top,bottom,flare,folds,colr,trim,sheen=.2,rough=.45,sparkle=0,hug=.80):
+def chain(name,drop,r0,mt,n=120):
+    G=[]
+    for i in range(n):
+        a=2*math.pi*i/n; f=(1-math.cos(a))/2; p=Vector((.062*math.sin(a),.02-.108*f+.02*(1-f),1.292-drop*f**1.6)); c,nn,_,_=btree.find_nearest(p); p=c+nn*(r0*.8); u,w=np.meshgrid(np.linspace(0,np.pi,6),np.linspace(0,2*np.pi,9)); o=grid(name,np.stack([np.sin(u)*np.cos(w),np.sin(u)*np.sin(w),np.cos(u)],-1)*r0+np.array(p),mt,col); copy_weights(o,bn,rig)
+def skirt(top,bottom,flare,folds,colr,trim,sheen=.2,rough=.45,sparkle=0,hug=.80,pad=0):
     nz,nt=80,360; th=np.linspace(0,2*np.pi,nt,endpoint=False); zs=np.linspace(top,bottom,nz); S=np.zeros((nz,nt,3))
     def out(zz,a): dr=Vector((math.cos(a),math.sin(a),0)); hit=btree.ray_cast(Vector((0,-.012,zz))+dr*.6,-dr,.6); return .6-hit[3] if hit[0] else .05
     sm=lambda a:np.convolve(np.r_[a[-4:],a,a[:4]],np.ones(9)/9,"valid"); prev=None
     for i,zz in enumerate(zs):
         o=sm(np.array([out(max(zz,hug-.02),a) for a in th[::6]])); o=np.interp(np.arange(nt),np.arange(0,nt+1,6),np.r_[o,o[0]]); prev=o if prev is None or zz>.86 else np.maximum(prev,o); dn=ss(hug+.06,bottom,zz)
-        R_=prev*(1+flare*dn)+.011+dn*.030*(.5+.5*np.sin(folds*th+.6*np.sin(3*th)))*min(1,flare*2+.3); S[i]=np.stack([R_*np.cos(th),-.012+R_*np.sin(th),np.full(nt,zz)],-1)
+        R_=prev*(1+flare*dn)+.011+pad*ss(top,top-.05,zz)+dn*.030*(.5+.5*np.sin(folds*th+.6*np.sin(3*th)))*min(1,flare*2+.3); S[i]=np.stack([R_*np.cos(th),-.012+R_*np.sin(th),np.full(nt,zz)],-1)
     uv=np.stack([np.broadcast_to(th*.2,(nz,nt)),np.repeat((zs-bottom)[:,None],nt,1)],-1); m,t,b=newmat("skirt",colr,rough,sheen=sheen); nd,ln=t.nodes,t.links
     if trim:
         at=nd.new("ShaderNodeAttribute"); at.attribute_name="cloth"; sp=nd.new("ShaderNodeSeparateXYZ"); ln.new(at.outputs["Vector"],sp.inputs[0])
@@ -131,19 +158,16 @@ def paint(name,c,rough=.6,sheen=.1):
     o=O[name]; m,_,_=newmat(name+"_new",c,rough,sheen=sheen)
     for sl in o.material_slots: sl.link="OBJECT"; sl.material=m
 if casual:
-    paint("GEO-rain-top","#f6f1ea",.65); tint(bpy.data.materials["MAT-rain.jeans"] if "MAT-rain.jeans" in bpy.data.materials else [m for m in bpy.data.materials if "jean" in m.name.lower()][0],"Base Color",.5,1.0,.62)
+    tint(bpy.data.materials["MAT-rain.jeans"] if "MAT-rain.jeans" in bpy.data.materials else [m for m in bpy.data.materials if "jean" in m.name.lower()][0],"Base Color",.5,1.0,.62)
     paint("GEO-rain-shoes","#f2efe9",.5)
-    jk=shell("jacket",.0125,lambda p:p[2]>1.0 and abs(p[0])<.52); cut(jk,"#b3202c","mn(mn(mx(A-(0.048+0.05*(1.26-Z)),Y-0.0),0.505-A),Z-1.045)",("#e9e2d6",.006,0),.5)
+    a=shell("kurti",.0085,lambda p:p[2]>.86 and abs(p[0])<.46); soften(a,lambda p:ss(1.24,1.20,p[:,2]),8); cut(a,"#e8a013","mn(mn(mx(1.232-Z,A-0.062),0.400-A),Z-0.965)",("#c2264e",.010,0),.6,.2)
+    skirt(.985,.50,.42,16,"#e8a013","#c2264e",.2,.5,hug=.84,pad=.016); chain("neck",.020,.0022,gd)
 elif LOOK["outfit"]=="gown":
-    a=shell("gown",.0085,lambda p:p[2]>.80 and abs(p[0])<.20); soften(a,lambda p:ss(1.24,1.20,p[:,2]),14); cut(a,"#8f0a1c","mn(mx(mn(1.205-Z-1.4*(0.055-A)*(0.055-A)*(A<0.055)*8,0.118-A),mn(0.012-abs(A-0.070),1.31-Z)),Z-0.885)",None,.46,.3)
-    skirt(.945,.02,.75,11,"#8f0a1c",None,.3,.46,hug=.62)
+    a=shell("gown",.0085,lambda p:p[2]>.80 and abs(p[0])<.20); soften(a,lambda p:ss(1.24,1.20,p[:,2]),14); cut(a,"#7d0a2b","mn(mx(mn(1.205-Z-1.4*(0.055-A)*(0.055-A)*(A<0.055)*8,0.118-A),mn(0.012-abs(A-0.070),1.31-Z)),Z-0.885)",("#e0ae4c",.007,1),.42,.3)
+    skirt(.945,.02,.80,13,"#7d0a2b","#e0ae4c",.3,.42,hug=.66)
 else:
     a=shell("choli",.0055,lambda p:p[2]>1.0 and abs(p[0])<.30); cut(a,"#0f6b6a","mn(mn(mx(1.225-Z,A-0.068),0.215-A),Z-1.075)",("#d9a441",.011,1),.6,.2)
     skirt(.955,.03,1.15,22,"#d8437a","#e0ae4c",.25,.42,hug=.80)
-def chain(name,drop,r0,mt,n=120):
-    G=[]
-    for i in range(n):
-        a=2*math.pi*i/n; f=(1-math.cos(a))/2; p=Vector((.062*math.sin(a),.02-.108*f+.02*(1-f),1.292-drop*f**1.6)); c,nn,_,_=btree.find_nearest(p); p=c+nn*(r0*.8); u,w=np.meshgrid(np.linspace(0,np.pi,6),np.linspace(0,2*np.pi,9)); o=grid(name,np.stack([np.sin(u)*np.cos(w),np.sin(u)*np.sin(w),np.cos(u)],-1)*r0+np.array(p),mt,col); copy_weights(o,bn,rig)
 if not casual:
     chain("choker",-.002,.0032,gd); chain("choker2",.012,.0026,gd)
     import bmesh; q=bmesh.new(); q.from_mesh(bn.data); q.verts.ensure_lookup_table(); lim=1.105 if LOOK["outfit"]=="gown" else .912   # nothing under the skirt to poke through

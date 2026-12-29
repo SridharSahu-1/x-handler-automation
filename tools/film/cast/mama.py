@@ -26,20 +26,22 @@ h=O["GEO-rain-head"]; H=coords(h); rest_attr(h,H,'rest0'); x,y,z=H.T
 lipw=ss(.72,.92,keyd(h,["LipsPuff_Upper","LipsPuff_Lower"]))*(np.abs(x)<.05)
 front=ss(.02,-.06,y); chk=np.exp(-((z-1.405)/.040)**2)*front*np.exp(-((np.abs(x)-.070)/.045)**2)
 d=np.zeros_like(H); d[:,0]=np.sign(x)*chk*.002; d[:,1]=-chk*.003; shift(h,d)
-squash(h,(0,-.15,1.43),(.74,.97,.84),(.036,.05,.034),move=(0,.0,.003))                 # small nose
-squash(h,(0,-.14,1.388),(.86,1,.80),(.060,.07,.034))
+squash(h,(0,-.15,1.43),(.64,.94,.88),(.038,.05,.034),move=(0,.0,.0025))                 # small nose
+squash(h,(0,-.14,1.388),(1.02,1.03,1.0),(.050,.06,.030),move=(0,-.001,.002))
+H=coords(h); x,y,z=H.T; w=ss(1.455,1.365,z)*ss(.035,-.045,y)*ss(1.318,1.345,z); d=np.zeros_like(H); d[:,0]=-x*.10*w; shift(h,d)      # soft, a little rounder than the girls
 squash(h,(0,-.12,1.335),(.90,1,.90),(.07,.09,.05),move=(0,0,.004))                       # small chin
 squash(h,(.103,.0,1.452),(.72,.72,.72),(.075,.075,.085),True)                             # small ears
 EY=[O[n] for n in("GEO-rain-eyes","GEO-rain-eye_cornea","GEO-rain-eye_dots","GEO-rain-eyelashes","GEO-rain-head","GEO-rain-eyebrows")]
-eyes_bigger(EY,(.047,-.089,1.474),1.13,.043,.080)
+eyes_bigger(EY,(.047,-.089,1.474),1.17,.043,.080)
+l=O["GEO-rain-eyelashes"]; E=coords(l); ax=np.abs(E[:,0]); u=ss(.045,.085,ax); up_=ss(1.470,1.490,E[:,2]); d=np.zeros_like(E); d[:,0]=np.sign(E[:,0])*.0035*u*up_; d[:,2]=.0035*u*up_; d[:,1]=-.0015*up_; shift(l,d)
 b=O["GEO-rain-eyebrows"]; B=coords(b); ax=np.abs(B[:,0]); order=np.argsort(B[:,0]); mid=np.interp(B[:,0],B[order][::12,0],np.convolve(np.pad(B[order,2],12,mode="edge"),np.ones(25)/25,"valid")[::12])
 u=(ax-ax.min())/(np.ptp(ax)); d=np.zeros_like(B); d[:,2]=-(B[:,2]-mid)*(.60+.05*u)+.0095*(1-u)-.0035*u+.006*np.sin(np.pi*u)*.5+.003; d[:,0]=np.sign(B[:,0])*.003*(1-u); shift(b,d)
 H=coords(h); x,y,z=H.T
 attr(h,"blush",.42*np.exp(-((np.abs(x)-.070)/.024)**2-((z-1.415)/.019)**2)*front); attr(h,"lips",lipw*.40)
 # --- colours
-tint(bpy.data.materials["MAT-rain.eyes"],"Base Color",.02,1.0,.42,True)
+tint(bpy.data.materials["MAT-rain.eyes"],"Base Color",.995,1.15,.60,True)
 tint(bpy.data.materials["MAT-rain.hair"],"Base Color",.5,.55,.34)
-for n in("MAT-rain.body","MAT-rain.hands"): skin(bpy.data.materials[n],"#d8996f",.15,[("blush","#d9705a"),(lambda m:lipshape(m,1.3885,.0285,.0145,.0145),"#a8383c")],keep=.5)
+for n in("MAT-rain.body","MAT-rain.hands"): skin(bpy.data.materials[n],"#db9d78",.15,[("blush","#dc7460"),(lambda m:lipshape(m,1.3885,.0285,.0148,.0148),"#b23446")],keep=.42)
 hr=O["GEO-rain-hair_main"]; hm,_,_=newmat("bun","#1a100c",.42,coat=.1); dark_hair(bpy.data.materials["MAT-rain.hair"],.40)
 for n in("MAT-rain.eyebrows",): tint(bpy.data.materials[n],"Base Color",.5,.6,.5)
 # --- bun, twisted like a coil
@@ -47,6 +49,19 @@ n,m=60,140; T=np.linspace(.001,np.pi-.001,n)[:,None]; F=np.linspace(0,2*np.pi,m,
 r=1+.075*(np.abs(np.sin(2.5*(F+1.9*T)))-.5)+.012*np.sin(26*(F+1.9*T)); r=r*(1-.16*np.exp(-(T/.33)**2))
 B=np.stack([np.sin(T)*np.cos(F)*r*.062,np.cos(T)*np.ones_like(F)*r*.044,np.sin(T)*np.sin(F)*r*.058],-1); B=B@np.array(Euler((-.12,0,0)).to_matrix()).T+V(0,.135,1.555)
 bone_weight(grid("bun",B,hm,col,True),rig,"DEF-Head")
+# --- a long plait over her right shoulder, with jasmine where it starts
+import json
+hp=hairmat("plait","#120b09","#3a2219"); tr0=BVHTree.FromPolygons([tuple(p) for p in P],[tuple(p.vertices) for p in body.data.polygons])
+K=np.array([(-.030,.120,1.46),(-.085,.095,1.385),(-.118,.020,1.325),(-.122,-.070,1.255),(-.118,-.125,1.16),(-.116,-.140,1.05),(-.112,-.135,.955)]); q=np.r_[0,np.cumsum(np.linalg.norm(np.diff(K,axis=0),axis=1))]; q/=q[-1]; T=np.linspace(0,1,150); C=np.stack([np.interp(T,q,K[:,i]) for i in range(3)],1)
+for _ in range(120): C[1:-1]=(C[:-2]+2*C[1:-1]+C[2:])/4
+for _ in range(4):
+    for i in range(12,150):
+        c,nn,_i,ds=tr0.find_nearest(Vector(C[i]),.25)
+        if c is not None:
+            dd=(Vector(C[i])-c).dot(nn); C[i]+=np.array(nn)*max(0,.040-dd)
+    for _k in range(6): C[1:-1]=(C[:-2]+2*C[1:-1]+C[2:])/4
+Tn=np.gradient(C,axis=0); Tn/=np.linalg.norm(Tn,axis=1)[:,None]; o_=C-V(0,.01,0); o_[:,2]=0; o_-=Tn*(o_*Tn).sum(1)[:,None]; o_/=np.linalg.norm(o_,axis=1)[:,None]; sd_=np.cross(Tn,o_); r_=(.017*(1-.45*T**2))*(1-.6*ss(.93,1,T)); ph=2*np.pi*7.5*T
+for j in range(3): a=ph+j*2*np.pi/3; lock(f"lock{j}",C+sd_*(np.sin(a)*r_*1.0)[:,None]+o_*(np.sin(2*a)*r_*.42)[:,None],r_*.86,hp,col,rig,None,j*1.3,thick=.78,chest="DEF-Spine3")
 g=[]  # a string of jasmine round the bun
 gm,_,_=newmat("gajra","#f7f0dc",.6,sss=.2)
 for i in range(30):

@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE, verifySession } from "@/lib/auth";
 
 // Dashboard is single-user. Webhooks/crons authenticate themselves with their own secrets.
+// The studio upload checks the session itself: a request passing through here has its body cut off at 10 MB.
 export async function proxy(request: NextRequest) {
   const ok = await verifySession(request.cookies.get(SESSION_COOKIE)?.value);
   if (ok) return NextResponse.next();
@@ -15,7 +16,7 @@ export const config = {
   matcher: [
     {
       source:
-        "/((?!_next/static|_next/image|favicon.ico|login|generated/|api/telegram|api/cron|api/auth|api/setup|.well-known/workflow/).*)",
+        "/((?!_next/static|_next/image|favicon.ico|login|generated/|api/telegram|api/cron|api/auth|api/setup|api/studio/upload|.well-known/workflow/).*)",
     },
   ],
 };
