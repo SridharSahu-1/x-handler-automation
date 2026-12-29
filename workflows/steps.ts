@@ -10,7 +10,7 @@ import { retryDelay } from "@/lib/llm";
 import { checkClip } from "@/lib/video/agnes";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
 import { sendDraftCard, notify } from "@/lib/telegram/send";
-import { publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publisher";
+import { notReady, publisherMode, fetchMetrics, resolveTweetId, postUrl } from "@/lib/publisher";
 import { engagementScore, armTrials } from "@/lib/content/bandit";
 import { updateBanditFor } from "@/lib/actions/learning";
 import { announcePosted } from "@/lib/telegram/posts";
@@ -198,6 +198,7 @@ export async function autoPostAllowedStep(draftId: number, threshold: number) {
   if (!d || d.status !== "pending") return false;
   const v = d.variants[d.chosen];
   if (v?.asset?.kind === "reel" && !v.videoUrl) return false;
+  if (await notReady(d.brand, !!v?.videoUrl, d.destinations)) return false;
   if (d.editedText) return true; // you already touched it
   return !!v && !v.problems?.length && (v.scores?.human ?? 0) >= threshold && (v.scores?.reportRisk ?? 10) <= 3;
 }

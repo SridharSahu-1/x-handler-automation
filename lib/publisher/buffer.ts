@@ -166,7 +166,7 @@ export async function bufferCreatePost(p: Media & { text: string; selfReply?: st
 }
 
 /** Posts for another account, to a channel it owns. */
-export function bufferPostTo(brand: Brand, service: Service, channelId: string, p: Media & { text: string }): Promise<BufferPost> {
+export function bufferPostTo(brand: Brand, service: Service, channelId: string, p: Media & { text: string; thread?: string[] | null; selfReply?: string | null }): Promise<BufferPost> {
   const input = service === "instagram" ? bufferInstagramInput(channelId, p) : service === "threads" ? bufferThreadsInput(channelId, p) : bufferPostInput(channelId, p);
   return createPost(input, brand);
 }

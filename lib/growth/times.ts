@@ -122,7 +122,15 @@ export async function planDay(s: Settings, now = new Date(), brand: Brand = "tec
     const b = brandSettings(s, brand);
     if (!b.on || !isConnected(b)) return [];
     const taken = (await slotsForDay(day)).map((x) => x.slotAt.getTime());
-    const free = timeStats(await postResults(s.timezone, brand)).filter((t) => taken.every((at) => Math.abs(slotDate(t.time, s.timezone, now).getTime() - at) >= APART_MIN * 6e4));
+    const stats = timeStats(await postResults(s.timezone, brand));
+    const free = stats.filter((t) => taken.every((at) => Math.abs(slotDate(t.time, s.timezone, now).getTime() - at) >= APART_MIN * 6e4));
+    // A busy main account can block an entire window. Keep the daily count by extending that window.
+    for (const window of WINDOWS_FOR[b.perDay] ?? WINDOWS_FOR[3]) {
+      if (free.some((t) => t.window === window)) continue;
+      const candidate = stats.find((t) => t.window === window)!;
+      const time = window === "morning" ? "07:30" : window === "midday" ? "15:30" : "22:30";
+      free.push({ ...candidate, time });
+    }
     times = b.times.length ? [...b.times].sort() : chooseTimes(free, b.perDay);
     roles = times.map(() => "reel");
   }

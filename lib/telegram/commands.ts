@@ -4,6 +4,7 @@ import type { Format } from "../formats";
 export const MENU = [
   { command: "reel", description: "Make a short video about a topic" },
   { command: "story", description: "A story reel in 3 parts" },
+  { command: "add", description: "Save your own post for tech or comedy" },
   { command: "new", description: "Draft a post now" },
   { command: "meme", description: "An Indian meme" },
   { command: "thread", description: "Draft a thread about a topic" },

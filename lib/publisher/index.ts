@@ -2,7 +2,7 @@ import { optionalEnv, isDryRun } from "../env";
 import { log } from "../log";
 import { brandName, brandSettings, SERVICES, SERVICE_NAMES, type Brand, type Service, type SideBrand } from "../brands";
 import { getSettings } from "../settings";
-import { bufferPostTo, mainIds, hasBuffer, bufferCreatePost, bufferCreateThreadsPost, bufferThreadsChannelId, bufferGetPost, bufferDeletePost, bufferMetrics, tweetIdFromUrl } from "./buffer";
+import { bufferPostTo, mainChannel, mainIds, hasBuffer, bufferCreatePost, bufferCreateThreadsPost, bufferThreadsChannelId, bufferGetPost, bufferDeletePost, bufferMetrics, tweetIdFromUrl } from "./buffer";
 import { publicCounts } from "./syndication";
 
 /**
@@ -74,20 +74,45 @@ export async function sideTargets(brand: SideBrand, video: boolean): Promise<{ s
   return SERVICES.flatMap((service) => (channels[service] && !main.has(channels[service]!) && (service !== "instagram" || video) ? [{ service, channelId: channels[service]! }] : []));
 }
 
-/** Why a draft for another account can't go out yet; null when it can. */
-export async function notReady(brand: Brand, video: boolean): Promise<string | null> {
+export async function destinationsFor(brand: Brand, video: boolean): Promise<Service[]> {
+  if (brand !== "tech") return hasBuffer(brand) ? (await sideTargets(brand, video)).map(t => t.service) : [];
+  const services: Service[] = ["twitter"];
+  if (hasBuffer()) {
+    for (const service of ["threads", "instagram"] as const) {
+      if (service === "instagram" && !video) continue;
+      if (await mainChannel(service).catch(() => null)) services.push(service);
+    }
+  }
+  return services;
+}
+
+export async function notReady(brand: Brand, video: boolean, selected?: Service[] | null): Promise<string | null> {
+  if (selected) {
+    const available = await destinationsFor(brand, video);
+    if (!selected.length || selected.some(service => !available.includes(service))) {
+      return "Choose connected channels for this draft. Instagram requires a video.";
+    }
+    return null;
+  }
   if (brand === "tech" || isDryRun()) return null;
   if (hasBuffer(brand) && (await sideTargets(brand, video)).length) return null;
   return `${brandName(brand)} isn't connected yet, so this can't be posted. Connect it in Dashboard > Accounts first.`;
 }
 
-/**
- * Posts for another account: only ever to the channels picked for it, never to the main ones. This is the
- * first network; the rest follow with copySide once the post is recorded.
- */
-export async function publishSide(brand: SideBrand, p: PublishInput): Promise<PublishResult & { link: string | null; service: Service | null }> {
+async function targets(brand: Brand, video: boolean, selected?: Service[] | null) {
+  if (brand !== "tech") return (await sideTargets(brand, video)).filter(t => !selected || selected.includes(t.service));
+  const list = [];
+  for (const service of SERVICES) {
+    if (!selected?.includes(service) || service === "twitter" || (service === "instagram" && !video)) continue;
+    const channelId = await mainChannel(service);
+    if (channelId) list.push({ service, channelId });
+  }
+  return list;
+}
+
+export async function publishSide(brand: Brand, p: PublishInput, selected?: Service[] | null): Promise<PublishResult & { link: string | null; service: Service | null }> {
   const base = { provider: "buffer" as const, replyTweetId: null, handoff: false };
-  const [first] = await sideTargets(brand, !!p.videoUrl);
+  const [first] = await targets(brand, !!p.videoUrl, selected);
   if (isDryRun()) {
     await log("publish", `DRY_RUN (${brand}): would post "${p.text.slice(0, 80)}..."`);
     return { ...base, tweetId: `dry-${Date.now()}`, externalId: null, link: null, service: first?.service ?? null };
@@ -104,10 +129,10 @@ export async function publishSide(brand: SideBrand, p: PublishInput): Promise<Pu
 }
 
 /** Copies another account's post to its remaining networks. Never throws. */
-export async function copySide(brand: SideBrand, p: PublishInput, done: Service | null): Promise<{ service: Service; error?: string }[]> {
+export async function copySide(brand: Brand, p: PublishInput, done: Service | null, selected?: Service[] | null): Promise<{ service: Service; error?: string }[]> {
   if (isDryRun()) return [];
   const out: { service: Service; error?: string }[] = [];
-  for (const { service, channelId } of await sideTargets(brand, !!p.videoUrl).catch(() => [])) {
+  for (const { service, channelId } of await targets(brand, !!p.videoUrl, selected).catch(() => [])) {
     if (service === done) continue;
     try {
       const post = await bufferPostTo(brand, service, channelId, p);

@@ -3,12 +3,12 @@ import { experimental_transcribe as transcribe } from "ai";
 import { createGroq } from "@ai-sdk/groq";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { start } from "workflow/api";
-import { createTelegramLoginToken } from "../auth";
+import { loginLink } from "./login";
 import { canReviewDraft } from "../draft-status";
 import { env, optionalEnv, isDryRun } from "../env";
 import { db, schema } from "../db";
 import { getSettings, setSetting } from "../settings";
-import { decide, editDraft, getDraft, deletePost, latestPendingDraft, attachTweet, draftParts, joinThread } from "../actions/drafts";
+import { addContent, destinationOptions, setDestinations, decide, editDraft, getDraft, deletePost, latestPendingDraft, attachTweet, draftParts, joinThread } from "../actions/drafts";
 import { suggestRepliesFor, suggestRepliesTo, fetchTweet, replyIntentUrl, canSearchPosts } from "../actions/replies";
 import { recordRating } from "../actions/learning";
 import { publisherMode, canEditProfile } from "../publisher";
@@ -16,7 +16,7 @@ import { tweetIdFromUrl } from "../publisher/buffer";
 import { getBotState, setBotState, saveInterviewAnswer, draftStyleCard, finishOnboarding, resetInterview } from "../actions/onboarding";
 import { proposeProfile, applyProfileChange, proposeAvatar, proposeBanner, PROFILE_EDIT_URL } from "../actions/profile";
 import { INTERVIEW_QUESTIONS } from "../content/voice";
-import { sendDraftCard, refreshDraftCard } from "./send";
+import { draftKeyboard, sendDraftCard, refreshDraftCard } from "./send";
 import { storeFile } from "../assets/store";
 import { recentUnusedTrends, collectTrends } from "../trends";
 import { slotDate, fmtLocal } from "../time";
@@ -55,7 +55,8 @@ I message you at 9:00 with the plan and at 21:00 with the recap.
 
 <b>Commands</b>
 /login - get a dashboard sign-in link (valid for 5 minutes)
-/new [topic] - draft a post now (optionally about a topic)
+/new [topic] - choose an account and draft a post
+/add tech or /add comedy followed by your text - save your own post
 /thread [topic] - draft a thread (deep-dive, 4-7 posts)
 /trend - a take on what's trending on X right now
 /meme [topic] - an Indian meme with a meme card
@@ -310,7 +311,13 @@ export function getBot() {
     await next();
   });
 
+  const sendLogin = async (ctx: Context) => {
+    const link = await loginLink();
+    if (!link) return ctx.reply("Set APP_URL and SESSION_SECRET to enable dashboard login.");
+    return ctx.reply(link.text, link.options);
+  };
   bot.command("start", async (ctx) => {
+    if (ctx.match === "login") return sendLogin(ctx);
     const s = await getSettings();
     if (s.onboarded) return ctx.reply(HELP, { parse_mode: "HTML" });
     await ctx.reply(
@@ -319,17 +326,7 @@ export function getBot() {
     await setBotState(String(ctx.chat.id), "interview", { i: 0 });
     return askQuestion(ctx, 0);
   });
-  bot.command("login", async (ctx) => {
-    const base = optionalEnv("APP_URL");
-    if (!base) return ctx.reply("Set APP_URL to your dashboard URL before using /login.");
-    const url = new URL("/api/auth/telegram", base);
-    url.searchParams.set("token", await createTelegramLoginToken());
-    return ctx.reply("Use this private link to sign in to your dashboard. It expires in 5 minutes.", {
-      reply_markup: new InlineKeyboard().url("Log in to dashboard", url.toString()),
-      link_preview_options: { is_disabled: true },
-      protect_content: true,
-    });
-  });
+  bot.command("login", sendLogin);
   bot.command("help", async (ctx) => {
     await ctx.api.setMyCommands(MENU).catch(() => {}); // keeps the menu current after an update
     return ctx.reply(HELP, { parse_mode: "HTML" });
@@ -345,11 +342,22 @@ export function getBot() {
     return askQuestion(ctx, 0);
   });
 
+  bot.command("add", async ctx => {
+    const [brand] = ctx.match.trim().split(/\s+/);
+    if (!isBrand(brand)) return ctx.reply("Send /add tech or /add comedy followed by your post.");
+    return ctx.reply(await addContent(brand, ctx.match.trim().slice(brand.length)));
+  });
   bot.command("new", async (ctx) => {
     const topic = ctx.match?.trim() || undefined;
+    const chat = String(ctx.chat.id);
+    await setBotState(chat, "look", { format: "new", topic: topic ?? null, at: Date.now() });
+    return ctx.reply("Which account?", { reply_markup: new InlineKeyboard()
+      .text(brandName("tech"), "acc:tech").row().text(brandName("comedy"), "acc:comedy") });
+  });
+  const newTech = async (ctx: Context, topic?: string) => {
     const run = await start(dailyPost, [{ manual: true, forceTopic: topic }]);
     return ctx.reply(`On it${topic ? ` (topic: ${topic})` : ""}. Researching and drafting takes 1-3 min. Run ${run.runId.slice(-8)}`);
-  });
+  };
   const startFormat = (format: AskedFormat | "trending" | "random") => async (ctx: Context) => {
     const topic = typeof ctx.match === "string" ? ctx.match.trim() || undefined : undefined;
     // Sent on its own (the command menu does that): ask, unless you're in the middle of something else.
@@ -607,6 +615,30 @@ export function getBot() {
     let answer = "";
     try {
       switch (kind) {
+        case "where":
+        case "dest": {
+          const d = await getDraft(id);
+          if (!d || !canReviewDraft(d.status)) {
+            answer = "This draft is closed.";
+            break;
+          }
+          const choices = await destinationOptions(d);
+          if (kind === "dest") {
+            const selected = SERVICES.filter(s => b?.includes(String(SERVICES.indexOf(s))));
+            answer = await setDestinations(id, b === "default" ? null : selected);
+            if (answer !== "Destinations saved.") break;
+            await ctx.editMessageReplyMarkup({ reply_markup: draftKeyboard((await getDraft(id))!) });
+            break;
+          }
+          const kb = new InlineKeyboard().text("Account defaults", `dest:${id}:default`).row();
+          for (let mask = 1; mask < 2 ** choices.length; mask++) {
+            const selected = choices.filter((_, i) => mask & (1 << i));
+            const codes = selected.map(s => SERVICES.indexOf(s)).join("");
+            kb.text(selected.map(s => SERVICE_NAMES[s]).join(" + "), `dest:${id}:${codes}`).row();
+          }
+          await ctx.editMessageReplyMarkup({ reply_markup: kb });
+          break;
+        }
         case "pk": {
           const before = await getDraft(id);
           if (!before || !canReviewDraft(before.status)) {
@@ -633,6 +665,11 @@ export function getBot() {
           const format = st.data.format === "series" ? "series" : "reel";
           if (!isBrand(a) || st.mode !== "look" || Date.now() - Number(st.data.at) > TOPIC_WAIT_MS) {
             answer = `That question has expired. Send ${format === "series" ? "/story" : "/reel"} again.`;
+            break;
+          }
+          if (st.data.format === "new" && a === "tech") {
+            await setBotState(chat, "idle");
+            await newTech(ctx, typeof st.data.topic === "string" ? st.data.topic : undefined);
             break;
           }
           await askReel(ctx, { format, topic: typeof st.data.topic === "string" ? st.data.topic : undefined, brand: a });

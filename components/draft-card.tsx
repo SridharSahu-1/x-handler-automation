@@ -5,7 +5,7 @@ import twitter from "twitter-text";
 import type { drafts } from "@/lib/db/schema";
 import { canReviewDraft } from "@/lib/draft-status";
 import { draftParts, joinThread, splitThread } from "@/lib/content/thread";
-import { brandName } from "@/lib/brands";
+import { brandName, SERVICE_NAMES } from "@/lib/brands";
 import { Badge, Button } from "./ui";
 import { decideAction, pickVariant, saveEdit } from "@/app/(dashboard)/actions";
 
@@ -27,8 +27,9 @@ export function DraftCard({ d }: { d: Draft }) {
       <header className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted">
         <span className="font-mono">#{d.id}</span>
         <Badge tone={d.status}>{d.status}</Badge>
-        <span>{d.brand === "tech" ? d.pillar : brandName(d.brand)}</span>·<span>{d.format}</span>
+        <span>{brandName(d.brand)}</span>·<span>{d.format}</span>
         {d.scheduledFor && <span>· slot {new Date(d.scheduledFor).toLocaleString()}</span>}
+        <span>· {d.destinations?.map(s => SERVICE_NAMES[s]).join(", ") ?? "Account defaults"}</span>
         <span className="ml-auto">{new Date(d.createdAt).toLocaleString()}</span>
       </header>
       {d.error && <p className="mb-2 text-xs text-red-500">{d.error}</p>}

@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { PageTitle, Skeleton, Empty } from "@/components/ui";
 import { DraftCard } from "@/components/draft-card";
-import { NewDraftButton } from "@/components/controls";
+import { AddContent, NewDraftButton } from "@/components/controls";
 import { draftsList } from "@/lib/queries";
 
 export default function Page() {
@@ -10,6 +10,7 @@ export default function Page() {
     <>
       <PageTitle sub="Pick a variant, edit inline, approve. Same actions as the Telegram buttons.">Drafts</PageTitle>
       <div className="mb-4"><NewDraftButton withTopic /></div>
+      <AddContent />
       <Suspense fallback={<Skeleton />}>
         <List />
       </Suspense>

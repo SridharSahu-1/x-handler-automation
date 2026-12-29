@@ -4,7 +4,7 @@ import type { drafts } from "@/lib/db/schema";
 import { draftCaption, refreshDraftCard, sendDraftCard, tg } from "@/lib/telegram/send";
 
 const draft = (overrides = {}) => ({
-  brand: "tech", id: 1, status: "pending", personal: false, kind: "daily", pillar: "TypeScript", format: "take",
+  brand: "tech", destinations: null, id: 1, status: "pending", personal: false, kind: "daily", pillar: "TypeScript", format: "take",
   topic: null, look: null, trendId: null, variants: [{ text: "a useful post", assetUrl: "https://example.com/post.png" }],
   chosen: 0, editedText: null, sources: [], assetUrl: null, scheduledFor: null,
   runId: null, hookToken: null, telegramMessageId: null, error: null,

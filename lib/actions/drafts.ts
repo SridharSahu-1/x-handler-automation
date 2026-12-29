@@ -1,15 +1,15 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, isNull, desc, eq, inArray } from "drizzle-orm";
 import { resumeHook } from "workflow/api";
 import { FatalError } from "workflow";
 import { db, schema } from "../db";
-import { publish, publishSide, copySide, notReady, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
+import { destinationsFor, publish, publishSide, copySide, notReady, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
 import { embedText } from "../llm";
 import { fitsTweet } from "../content/length";
 import { log } from "../log";
 import { canReviewDraft } from "../draft-status";
 import { draftParts, splitThread, joinThread } from "../content/thread";
 import { getSettings } from "../settings";
-import { brandName, SERVICE_NAMES, type Service } from "../brands";
+import { type Brand, brandName, SERVICE_NAMES, type Service } from "../brands";
 
 /** What the approval hook of a running daily-post workflow receives. Shared by Telegram + dashboard. */
 export type Decision =
@@ -39,7 +39,7 @@ export async function decide(draftId: number, decision: Decision): Promise<strin
   const picked = d.variants[d.chosen];
   if (decision.action === "approve" && picked?.asset?.kind === "reel" && !picked.videoUrl) return "This reel's video didn't render. Tap a 🔁 button to make a new one.";
   if (decision.action === "approve") {
-    const blocked = await notReady(d.brand, !!picked?.videoUrl);
+    const blocked = await notReady(d.brand, !!picked?.videoUrl, d.destinations);
     if (blocked) return blocked;
   }
   if (decision.action === "approve" && decision.variant !== undefined) {
@@ -109,16 +109,17 @@ export async function publishDraft(draftId: number): Promise<number | null> {
   if (!text || ![text, ...thread].every(fitsTweet)) throw new Error("Every post must be non-empty and fit within 280 characters.");
   // A reel without its video is just a caption with no point.
   if (v?.asset?.kind === "reel" && !v.videoUrl) throw new Error("This reel's video didn't render. Tap a 🔁 button to make a new one.");
-  const blocked = await notReady(d.brand, !!v?.videoUrl);
+  const blocked = await notReady(d.brand, !!v?.videoUrl, d.destinations);
   if (blocked) throw new Error(blocked);
   const [claimed] = await db().update(schema.drafts).set({ status: "posting", updatedAt: new Date() })
-    .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
+    .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"]), d.destinations ? eq(schema.drafts.destinations, d.destinations) : isNull(schema.drafts.destinations)))
     .returning({ id: schema.drafts.id });
   if (!claimed) return null;
   const content = { text, thread, imageUrl: v?.assetUrl ?? null, videoUrl: v?.videoUrl ?? null, selfReply: v?.selfReply ?? null };
   let result: Awaited<ReturnType<typeof publish>> & { link?: string | null; service?: Service | null };
   try {
-    result = d.brand === "tech" ? await publish(content) : await publishSide(d.brand, content);
+    const useMain = d.brand === "tech" && (!d.destinations || d.destinations.includes("twitter"));
+    result = useMain ? { ...await publish(content), service: "twitter" } : await publishSide(d.brand, content, d.destinations);
   } catch (e) {
     // The provider rejected it, so nothing was posted: safe to allow another attempt.
     await setDraftStatus(draftId, "pending", e instanceof Error ? e.message : String(e));
@@ -144,8 +145,8 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     .returning();
   await setDraftStatus(draftId, "posted");
   // Last, and best effort: the X post is already recorded, so a retry can't repeat it.
-  if (d.brand !== "tech") {
-    const copies = await copySide(d.brand, content, result.service ?? null);
+  if (d.brand !== "tech" || d.destinations) {
+    const copies = await copySide(d.brand, content, result.service ?? null, d.destinations);
     if (copies.length) {
       const { notify } = await import("../telegram/send");
       await notify(copies.map((c) => (c.error ? `⚠️ ${brandName(d.brand)} #${post.id}: ${SERVICE_NAMES[c.service]} failed: ${c.error.slice(0, 200)}` : `✅ ${brandName(d.brand)} #${post.id} also went to ${SERVICE_NAMES[c.service]}.`)).join("\n").replace(/[<>&]/g, ""));
@@ -191,4 +192,30 @@ export async function deletePost(postId: number) {
 export async function latestPendingDraft() {
   const [d] = await db().select().from(schema.drafts).where(eq(schema.drafts.status, "pending")).orderBy(desc(schema.drafts.id)).limit(1);
   return d ?? null;
+}
+
+export async function setDestinations(id: number, selected: Service[] | null) {
+  const d = await getDraft(id);
+  if (!d || !canReviewDraft(d.status)) return "This draft is closed.";
+  const error = await notReady(d.brand, !!d.variants[d.chosen]?.videoUrl, selected);
+  if (error) return error;
+  const [saved] = await db().update(schema.drafts).set({ destinations: selected, updatedAt: new Date() })
+    .where(and(eq(schema.drafts.id, id), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
+    .returning();
+  return saved ? "Destinations saved." : "This draft is closed.";
+}
+
+export async function destinationOptions(d: DraftRow) {
+  return destinationsFor(d.brand, !!d.variants[d.chosen]?.videoUrl);
+}
+
+export async function addContent(brand: Brand, input: string) {
+  const text = input.trim();
+  if (!text || !fitsTweet(text)) return "Enter a post of up to 280 characters.";
+  const [draft] = await db().insert(schema.drafts).values({
+    brand, status: "pending", kind: "manual", format: "post", variants: [{ text }],
+  }).returning();
+  const { sendDraftCard } = await import("../telegram/send");
+  await sendDraftCard(draft);
+  return `Draft #${draft.id} saved for ${brandName(brand)}.`;
 }

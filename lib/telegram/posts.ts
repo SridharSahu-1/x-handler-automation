@@ -23,7 +23,7 @@ export async function announcePosted(postId: number) {
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
   if (!p) return;
   if (p.provider === "manual" && !isDryRun()) return handoffPost(p);
-  if (p.brand !== "tech") {
+  if (p.brand !== "tech" || p.link && !p.tweetId) {
     await notify(`🟢 ${brandName(p.brand).replace("&", "&amp;")}: posted${isDryRun() ? " (dry run)" : ""}.\n${p.link ?? (isDryRun() ? "" : "Buffer is still sending it; I'll grab the link.")}`, new InlineKeyboard().text("🗑 Delete", `del:${postId}`));
     return;
   }

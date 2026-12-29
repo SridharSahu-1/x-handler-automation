@@ -172,6 +172,17 @@ describe("telegram bot", () => {
     expect(await verifyTelegramLoginToken(url.searchParams.get("token")!)).toBe(String(OWNER));
   });
 
+  it("sends the dashboard link directly to the owner and throttles repeat requests", async () => {
+    process.env.APP_URL = "https://dashboard.example.com";
+    process.env.SESSION_SECRET = "test-secret-for-bot-login";
+    const { requestLoginLink } = await import("@/app/login/actions");
+    const before = sent.length;
+    await expect(requestLoginLink()).rejects.toThrow("NEXT_REDIRECT");
+    expect(sent.at(-1)?.payload).toMatchObject({ chat_id: String(OWNER), protect_content: true });
+    await expect(requestLoginLink()).rejects.toThrow("NEXT_REDIRECT");
+    expect(sent).toHaveLength(before + 1);
+  });
+
   it("runs the onboarding interview and saves answers", async () => {
     await bot.handleUpdate(msg("/start"));
     expect(lastText()).toContain("1/12");

@@ -8,7 +8,7 @@ import { start } from "workflow/api";
 import { SESSION_COOKIE, verifySession, createSession, safeEqual } from "@/lib/auth";
 import { db, schema } from "@/lib/db";
 import { setSetting, getSettings, type Settings } from "@/lib/settings";
-import { decide, editDraft, deletePost } from "@/lib/actions/drafts";
+import { addContent, decide, editDraft, deletePost } from "@/lib/actions/drafts";
 import { applyProfileChange, proposeProfile, proposeBanner } from "@/lib/actions/profile";
 import { collectTrends } from "@/lib/trends";
 import { llmText } from "@/lib/llm";
@@ -59,6 +59,14 @@ export async function saveEdit(draftId: number, text: string) {
   const msg = await editDraft(draftId, text);
   revalidatePath("/drafts");
   return msg;
+}
+
+export async function saveContent(brand: string, text: string) {
+  await guard();
+  if (!isBrand(brand)) return "Unknown account.";
+  const message = await addContent(brand, text);
+  revalidatePath("/drafts");
+  return message;
 }
 
 export async function newDraft(topic?: string, format?: string, look?: string, brand?: string) {
@@ -154,8 +162,8 @@ export async function saveBrand(_: string, formData: FormData): Promise<string> 
   const next: BrandSettings = {
     ...brandSettings(s, brand),
     on: formData.get("on") === "on",
-    perDay: Math.min(2, Math.max(1, Number(formData.get("perDay")) || 1)),
-    times: [...new Set(String(formData.get("times") ?? "").match(/\b([01]\d|2[0-3]):[0-5]\d\b/g) ?? [])].sort().filter((t) => t >= "07:00").slice(0, 2),
+    perDay: Math.min(3, Math.max(1, Math.floor(Number(formData.get("perDay"))) || 3)),
+    times: [...new Set(String(formData.get("times") ?? "").match(/\b([01]\d|2[0-3]):[0-5]\d\b/g) ?? [])].sort().filter((t) => t >= "07:00").slice(0, 3),
     ...(isLook(look) && looksOf(brand).includes(look) ? { look } : {}),
     handle: String(formData.get("handle") ?? "").trim().replace(/^@/, "").slice(0, 40),
     channels,

@@ -42,13 +42,13 @@ export function BrandForm({ brand, channels, available, fixed = {}, settings }: 
           </label>
           <label className={label}>
             <span>Reels per day</span>
-            <input name="perDay" type="number" min={1} max={2} defaultValue={settings.perDay} className={inputCls} />
+            <input name="perDay" type="number" min={1} max={3} defaultValue={settings.perDay} className={inputCls} />
             <span className={hint}>Accounts share the free AI limits, so start with 1.</span>
           </label>
           <label className={label}>
             <span>Fixed times</span>
             <input name="times" placeholder="automatic" defaultValue={settings.times.join(" ")} className={inputCls} />
-            <span className={hint}>Empty: picked for you, away from your main account&apos;s times. Or up to 2, like 13:00 21:00.</span>
+            <span className={hint}>Empty: picked for you, away from your main account&apos;s times. Or up to 3, like 09:00 13:00 21:00.</span>
           </label>
           <label className={label}>
             <span>Handle</span>

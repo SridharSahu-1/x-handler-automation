@@ -36,7 +36,7 @@ export type BrandSettings = {
   /** Buffer channel ids. Nothing is ever posted anywhere else for this brand. */
   channels: Channels;
 };
-export const BRAND_DEFAULTS: BrandSettings = { on: false, perDay: 1, times: [], look: "pixel", handle: "", channels: {} };
+export const BRAND_DEFAULTS: BrandSettings = { on: false, perDay: 3, times: [], look: "pixel", handle: "", channels: {} };
 
 export const brandSettings = (s: { brands: Partial<Record<SideBrand, Partial<BrandSettings>>> }, b: SideBrand): BrandSettings => ({ ...BRAND_DEFAULTS, ...s.brands[b] });
 export const isConnected = (b: BrandSettings) => SERVICES.some((x) => b.channels[x]);

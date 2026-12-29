@@ -1,4 +1,4 @@
-import type { Brand } from "../brands";
+import type { Brand, Service } from "../brands";
 import type { Look } from "../formats";
 import type { Direction } from "../video/pixel/board";
 import type { LookConfig, StudioKind } from "../studio/types";
@@ -130,6 +130,7 @@ export const drafts = pgTable("drafts", {
   id: serial("id").primaryKey(),
   /** Which account it is for (lib/brands.ts). */
   brand: text("brand").$type<Brand>().notNull().default("tech"),
+  destinations: jsonb("destinations").$type<Service[]>(),
   status: text("status").notNull().default("generating"),
   // Whether this draft may draw on the author's own work experience (see settings.personalShare).
   personal: boolean("personal").notNull().default(false),

@@ -97,7 +97,7 @@ about it. **Desi Comedy** only makes skits (Pixel story, 3D sets or 3D actors), 
 - A draft can only go to the channels picked for its account. Until there is one, `/reel` still makes previews, and approving says it isn't connected.
 - The main account's Threads channel is remembered the first time it's found, and if there are several to choose from, nothing is posted to Threads until you pick.
 - Buffer's free plan holds 3 channels. For more, connect the other account in a second Buffer account and set `BUFFER_API_KEY_COMEDY`.
-- `/reel` and `/story` ask which account first. `/accounts` shows what's connected, and `/stats` splits the numbers by account.
+- `/reel` and `/story` ask which account first. Use /add tech Your text or /add comedy Your text to save a manual draft. Tap Account defaults on the Telegram draft to choose a channel or combination for that draft. Daily plans default to three slots per enabled account. Unanswered daily drafts publish at the slot when they pass the quality checks. `/accounts` shows what's connected, and `/stats` splits the numbers by account.
 
 ### Pick a style
 
@@ -142,7 +142,7 @@ stories by itself.
 
 ## Safety by design
 - **The app never automates likes, follows, DMs or replies.** Those are what get accounts suspended. Reply *ideas* open X's composer pre-filled, and you press send.
-- **Only you control it.** The Telegram bot ignores every chat except `TELEGRAM_CHAT_ID`. The dashboard login is the Telegram widget restricted to your user ID, or a password.
+- **Only you control it.** The Telegram bot ignores every chat except `TELEGRAM_CHAT_ID`. The dashboard uses a private Telegram sign-in link or a password.
 - **Kill switch:** `/pause` or the dashboard toggle. Every post step checks it again before posting.
 - **`DRY_RUN=1`** runs everything except the actual post (in every posting mode). Start in this mode.
 - **Profile edits are limited to once a month per field.** The DP comes from your real photos, never an AI-generated face.
@@ -181,7 +181,7 @@ fastest way to get a new account locked. The app never does it.
      More providers add capacity; more keys for the same one don't (limits are per project or organisation).
    - **Tavily** (search, 1,000/month free). Optional: Exa, Serper.
 2. **Vercel**: import this repo, then add **Neon Postgres** and a **public Blob store** from the Marketplace (they set `DATABASE_URL` and `BLOB_READ_WRITE_TOKEN`).
-3. For dashboard Telegram login, set `TELEGRAM_BOT_USERNAME` to your bot's username (without `@`) and `TELEGRAM_CHAT_ID` to your own **private** chat id. In @BotFather use `/setdomain`, choose that same bot, and link the deployed dashboard domain. Login must use that domain and the same Telegram account. Preview deployment domains need their own domain configuration. If the widget is blocked or the domain is not configured, send `/login` to your bot for a private sign-in link valid for 5 minutes; set `APP_URL` to the deployed dashboard URL.
+3. Set APP_URL to your dashboard URL, SESSION_SECRET, TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to your private chat ID. Start a private chat with the bot. Choose Send login link to Telegram on the login page and open the link within five minutes. This works directly through the bot API. With the webhook configured, /login also sends a link. TELEGRAM_BOT_USERNAME enables the Open Telegram shortcut.
    Copy every variable from `.env.example` into Vercel → Settings → Environment Variables. Keep `DRY_RUN=1` at first.
 4. Run migrations: `vercel env pull .env.local && pnpm db:migrate`.
 5. Check every key: `pnpm smoke`. It shows which posting mode is active and checks Buffer's connection to your X channel. (With X API keys, `pnpm smoke --write` also posts and deletes a test tweet.) `pnpm llm:check` runs every structured LLM call against each provider on its own, which catches a schema one provider rejects.

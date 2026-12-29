@@ -57,6 +57,13 @@
       "when": 1798401961623,
       "tag": "0007_studio",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798517282862,
+      "tag": "0008_destinations",
+      "breakpoints": true
     }
   ]
 }

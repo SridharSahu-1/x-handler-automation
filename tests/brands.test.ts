@@ -78,6 +78,28 @@ describe("where posts go", () => {
     await publishDraft(await draft("tech"));
     expect(created.map((c) => c.channelId)).toEqual(["x-main", "th-main"]);
   });
+  it("limits a draft to the chosen channels and supports resetting defaults", async () => {
+    const { setDestinations, publishDraft } = await import("@/lib/actions/drafts");
+    const id = await draft("tech");
+    expect(await setDestinations(id, ["threads"])).toBe("Destinations saved.");
+    await publishDraft(id);
+    expect(created.map(c => c.channelId)).toEqual(["th-main"]);
+    const next = await draft("tech");
+    await setDestinations(next, ["twitter"]);
+    await setDestinations(next, null);
+    await publishDraft(next);
+    expect(created.map(c => c.channelId)).toEqual(["th-main", "x-main", "th-main"]);
+  });
+  it("never sends a comedy draft to a main channel", async () => {
+    buffer.main.push(ch("ig-comedy", "instagram"));
+    await setComedy({ channels: { instagram: "ig-comedy" } });
+    const { setDestinations, publishDraft } = await import("@/lib/actions/drafts");
+    const id = await draft("comedy");
+    expect(await setDestinations(id, ["threads"])).toContain("connected channels");
+    await setDestinations(id, ["instagram"]);
+    await publishDraft(id);
+    expect(created.map(c => c.channelId)).toEqual(["ig-comedy"]);
+  });
   it("remembers the main Threads channel, so connecting another one later changes nothing", async () => {
     const { bufferThreadsChannelId } = await import("@/lib/publisher/buffer");
     expect(await bufferThreadsChannelId()).toBe("th-main");
@@ -131,11 +153,11 @@ describe("the day's plan", () => {
     const s = { ...DEFAULT_SETTINGS, brands: { comedy: { ...BRAND_DEFAULTS, on: true, channels: { threads: "t" } } } };
     const main = await planDay(s, now), side = await planDay(s, now, "comedy");
     expect(main).toHaveLength(3);
-    expect(side).toHaveLength(1);
+    expect(side).toHaveLength(3);
     expect(side[0]).toMatchObject({ brand: "comedy", role: "reel" });
     for (const m of main) expect(Math.abs(m.slotAt.getTime() - side[0].slotAt.getTime())).toBeGreaterThanOrEqual(45 * 6e4);
     expect(await planDay(s, now)).toHaveLength(3);
-    expect(await planDay(s, now, "comedy")).toHaveLength(1);
+    expect(await planDay(s, now, "comedy")).toHaveLength(3);
   });
   it("leaves it out while it's off or not connected", async () => {
     const { planDay } = await import("@/lib/growth/times");
@@ -176,7 +198,7 @@ describe("the accounts page", () => {
     expect(await save({ brand: "comedy", instagram: "th-main" })).toContain("isn't connected");
     expect(await save({ brand: "comedy", instagram: "ig-c", on: "on", look: "classic", handle: "@gharkichai", times: "13:00 06:00" })).toContain("Saved");
     const { getSettings } = await import("@/lib/settings");
-    expect((await getSettings()).brands.comedy).toEqual({ on: true, perDay: 1, times: ["13:00"], look: "pixel", handle: "gharkichai", channels: { instagram: "ig-c" } });
+    expect((await getSettings()).brands.comedy).toEqual({ on: true, perDay: 3, times: ["13:00"], look: "pixel", handle: "gharkichai", channels: { instagram: "ig-c" } });
     expect(await save({ brand: "tech", instagram: "ig-c" })).toContain("another account");
   });
   it("won't hand over the main Threads channel, and asks when it can't tell which that is", async () => {

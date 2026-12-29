@@ -4,7 +4,7 @@ import { tweetLength } from "../content/length";
 import type { drafts } from "../db/schema";
 import { draftParts } from "../content/thread";
 import { LOOKS } from "../formats";
-import { brandName } from "../brands";
+import { brandName, SERVICE_NAMES } from "../brands";
 
 let _api: Api | null = null;
 export function tg() {
@@ -34,6 +34,8 @@ export async function notify(html: string, keyboard?: InlineKeyboard) {
 export function draftKeyboard(d: typeof drafts.$inferSelect) {
   const kb = new InlineKeyboard();
   d.variants.forEach((_, i) => kb.text(i === d.chosen && !d.editedText ? `• ${i + 1} •` : `${i + 1}`, `pk:${d.id}:${i}`));
+  const where = d.destinations?.map(s => SERVICE_NAMES[s]).join(", ") ?? "Account defaults";
+  kb.row().text(`📍 ${where}`, `where:${d.id}`);
   kb.row()
     .text("✅ Approve", `ap:${d.id}`)
     .text("⚡ Post now", `pn:${d.id}`)
@@ -54,7 +56,7 @@ export function draftCaption(d: typeof drafts.$inferSelect, extra?: string) {
   const [text = "", ...thread] = draftParts(d);
   const s = v?.scores;
   const lines = [
-    `<b>Draft #${d.id}</b> · ${d.brand === "tech" ? esc(d.pillar ?? "") : `<b>${esc(brandName(d.brand))}</b>`} · <i>${esc(d.format ?? "")}</i>${d.look ? ` · ${LOOKS[d.look].name}` : ""}${thread.length ? ` · 🧵 ${thread.length + 1} posts` : ""}${isDryRun() ? " · DRY RUN" : ""}`,
+    `<b>Draft #${d.id}</b> · ${esc(brandName(d.brand))} · <i>${esc(d.format ?? "")}</i>${d.look ? ` · ${LOOKS[d.look].name}` : ""}${thread.length ? ` · 🧵 ${thread.length + 1} posts` : ""}${isDryRun() ? " · DRY RUN" : ""}`,
     "",
     esc(text) + (thread.length ? "\n" : ""),
     "",
