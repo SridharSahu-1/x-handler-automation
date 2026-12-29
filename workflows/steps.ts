@@ -18,7 +18,8 @@ import { planDay, slotsForDay, dayKey, type Role } from "@/lib/growth/times";
 import { fmtLocal } from "@/lib/time";
 import { isDryRun } from "@/lib/env";
 import { log } from "@/lib/log";
-import { brandSettings, sideBrands, type Brand } from "@/lib/brands";
+import { brandSettings, SERVICE_NAMES, sideBrands, type Brand } from "@/lib/brands";
+import { followCopies, noteFirst } from "@/lib/actions/publications";
 
 /** Time to research, draft and review a post before it goes out. */
 const DRAFT_LEAD_MS = 2 * 36e5;
@@ -234,8 +235,11 @@ export async function announcePostedStep(postId: number) {
 export async function resolveTweetStep(postId: number) {
   "use step";
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
-  if (!p || p.provider !== "buffer" || p.tweetId || p.link || !p.externalId) return;
-  const r = await resolveTweetId(p.externalId, p.brand);
+  if (!p || p.deleted || isDryRun()) return;
+  for (const c of await followCopies(p, false)) await notify(`⚠️ Post #${postId} didn't go out on ${SERVICE_NAMES[c.service]}: ${esc(c.error ?? "")}. Try again on the Posts page.`);
+  if (p.provider !== "buffer" || p.tweetId || p.link || !p.externalId) return;
+  const r = await resolveTweetId(p.externalId, p);
+  if (r.tweetId || r.link || r.failed) await noteFirst(p, { link: r.link ?? postUrl(r.tweetId), error: r.failed });
   if (r.tweetId) {
     await db().update(schema.posts).set({ tweetId: r.tweetId }).where(eq(schema.posts.id, postId));
     await notify(`🔗 Post #${postId} is live: ${postUrl(r.tweetId)}`);
@@ -251,6 +255,8 @@ export async function metricsStep(postId: number, checkpoint: "1h" | "6h" | "24h
   "use step";
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
   if (!p || p.deleted) return null;
+  // The other networks' numbers come from Buffer, which refreshes them about once a day.
+  if ((checkpoint === "24h" || checkpoint === "72h") && !isDryRun()) await followCopies(p, true);
   const m = await fetchMetrics(p, await ownReplyCount(p.draftId), checkpoint === "1h" || checkpoint === "6h");
   if (!m) {
     if (p.provider === "manual" && !p.tweetId && checkpoint === "1h" && !isDryRun()) {
@@ -262,6 +268,7 @@ export async function metricsStep(postId: number, checkpoint: "1h" | "6h" | "24h
   }
   const score = engagementScore(m);
   await db().insert(schema.metrics).values({ postId, checkpoint, ...m, score });
+  await noteFirst(p, { stats: m });
   const full = p.provider === "xapi";
   const parts = [
     m.impressions || full ? `👁 ${m.impressions}` : "",

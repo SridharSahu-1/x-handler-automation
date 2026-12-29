@@ -18,7 +18,9 @@ import { WRITER_SYSTEM, FORMAT_GUIDES } from "@/lib/content/prompts";
 import { writerContext } from "@/lib/content/voice";
 import { FORMATS, type Format } from "@/lib/settings";
 import { allBrands, brandName, brandSettings, handleOf, idTaken, INFO_DEFAULTS, isBrand, isConnected, isKind, KINDS, LANGUAGES, MAIN, NO_CHANNEL, POST_FORMATS, SERVICES, SERVICE_NAMES, sideBrands, type BrandSettings, type Channels, type Language, type PostFormat } from "@/lib/brands";
-import { bufferChannels, claimMain, hasBuffer, mainIds } from "@/lib/publisher/buffer";
+import { claimMain, lookAround, lookInside, mainIds, rememberHomes } from "@/lib/publisher/buffer";
+import { addConnection, changeConnection, connections, dropConnection, hasBuffer } from "@/lib/publisher/connections";
+import { retryPublication } from "@/lib/actions/publications";
 import { EXTRA_FORMATS, isFormat, isLook, type Look } from "@/lib/formats";
 import { dailyPost } from "@/workflows/daily-post";
 import { replySuggestions } from "@/workflows/replies";
@@ -177,12 +179,8 @@ export async function saveBrand(_: string, formData: FormData): Promise<string> 
   const count = (k: string) => Math.min(3, Math.max(0, Math.floor(Number(formData.get(k))) || 0));
   const typed = text("handle", 60).replace(/^@/, "");
   if (typed && !/^[\w.]{1,40}$/.test(typed)) return "Not saved: a handle has only letters, numbers, dots and underscores.";
-  let list: Awaited<ReturnType<typeof bufferChannels>>;
-  try {
-    list = hasBuffer(brand) ? await bufferChannels(brand) : [];
-  } catch (e) {
-    return `Not saved: couldn't ask Buffer (${e instanceof Error ? e.message.slice(0, 120) : e}).`;
-  }
+  const inside = await lookAround(), list = inside.flatMap((x) => x.channels), down = inside.find((x) => x.problem);
+  const had: Channels = brand === MAIN ? s.mainChannels : brandSettings(s, brand).channels;
   const channels: Channels = {};
   for (const service of SERVICES) {
     const id = String(formData.get(service) ?? "");
@@ -191,13 +189,18 @@ export async function saveBrand(_: string, formData: FormData): Promise<string> 
       channels[service] = id;
       continue;
     }
-    if (!list.some((c) => c.id === id && c.service === service)) return `Not saved: that ${SERVICE_NAMES[service]} channel isn't connected in Buffer any more. Reload this page.`;
+    const listed = list.some((c) => c.id === id && c.service === service);
+    // A channel it already has may stay while its Buffer account can't be reached.
+    if (!listed && down && had[service] !== id) return `Not saved: couldn't ask Buffer (${down.connection.name}: ${down.problem}).`;
+    if (!listed && !down) return `Not saved: that ${SERVICE_NAMES[service]} channel isn't connected in Buffer any more. Reload this page.`;
     channels[service] = id;
   }
   for (const other of sideBrands(s)) {
     if (other !== brand && Object.values(brandSettings(s, other).channels).some((id) => Object.values(channels).includes(id))) return `Not saved: another account already uses that channel (${brandName(s, other)}).`;
   }
+  const homes = list.filter((c) => Object.values(channels).includes(c.id));
   if (brand === MAIN) {
+    await rememberHomes(homes);
     await setSetting("mainChannels", channels);
     // Untouched, it keeps following your X handle.
     if (formData.has("handle") && typed !== handleOf(s, MAIN)) await setSetting("brands", { ...s.brands, [MAIN]: { ...s.brands[MAIN], handle: typed } });
@@ -205,7 +208,7 @@ export async function saveBrand(_: string, formData: FormData): Promise<string> 
     return "Saved.";
   }
   if (isConnected({ channels })) {
-    const unclear = hasBuffer() ? await claimMain() : null;
+    const unclear = (await hasBuffer()) ? await claimMain() : null;
     if (unclear) return `Not saved. ${unclear}.`;
   }
   const main = await mainIds();
@@ -246,9 +249,81 @@ export async function saveBrand(_: string, formData: FormData): Promise<string> 
     if (next.postsPerDay && !reaches(next.posts)) return "Not saved: its posts go to no connected channel. Tick a network for posts, or set posts per day to 0.";
     if (next.perDay && !reaches(next.reels)) return "Not saved: its reels go to no connected channel. Tick a network for reels, or set reels per day to 0.";
   }
+  await rememberHomes(homes);
   await setSetting("brands", { ...s.brands, [brand]: next });
   revalidatePath("/", "layout");
   return next.on ? "Saved. Daily posting starts with tomorrow's plan." : "Saved.";
+}
+
+const said = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 160);
+
+/** Who posts through a Buffer account: these would stop working without it. */
+async function usersOf(ref: string): Promise<{ names: string[]; ids: string[] }> {
+  const s = await getSettings();
+  const mine = (c: Channels) => Object.values(c).filter((id) => s.channelHome[id]?.ref === ref);
+  const used = allBrands(s).map((b) => ({ name: brandName(s, b), ids: mine(b === MAIN ? s.mainChannels : brandSettings(s, b).channels) })).filter((x) => x.ids.length);
+  return { names: used.map((x) => x.name), ids: used.flatMap((x) => x.ids) };
+}
+
+/** Connects another Buffer account. The key is tried before it is stored. */
+export async function addBuffer(_: string, formData: FormData): Promise<string> {
+  await guard();
+  const key = String(formData.get("key") ?? "").trim(), name = String(formData.get("name") ?? "").trim().slice(0, 40);
+  if (!name || !key) return "Give it a name and paste its API key.";
+  if (/\s/.test(key) || key.length > 500) return "That doesn't look like an API key.";
+  const all = await connections();
+  if (all.some((c) => c.name.toLowerCase() === name.toLowerCase())) return "There is already a Buffer account with that name.";
+  const twin = all.find((c) => c.key === key);
+  if (twin) return `That key is already here, as "${twin.name}".`;
+  let found: Awaited<ReturnType<typeof lookInside>>;
+  try {
+    found = await lookInside(key);
+  } catch (e) {
+    return `Not added: ${said(e)}`;
+  }
+  const same = (await lookAround()).find((x) => x.orgs.some((o) => found.orgs.includes(o)));
+  if (same) return `That Buffer account is already here, as "${same.connection.name}".`;
+  await addConnection(name, key);
+  revalidatePath("/", "layout");
+  return `${name} added with ${found.channels.length} channel${found.channels.length === 1 ? "" : "s"} this app can post to.`;
+}
+
+/** Renames a Buffer account, or gives it a new key. */
+export async function changeBuffer(_: string, formData: FormData): Promise<string> {
+  await guard();
+  const ref = String(formData.get("ref")), key = String(formData.get("key") ?? "").trim(), name = String(formData.get("name") ?? "").trim().slice(0, 40);
+  const all = await connections(), own = all.find((c) => c.ref === ref && c.stored);
+  if (!own) return "This one is set in Vercel, so it can't be changed here.";
+  if (name && all.some((c) => c.ref !== ref && c.name.toLowerCase() === name.toLowerCase())) return "There is already a Buffer account with that name.";
+  if (key) {
+    try {
+      const { channels } = await lookInside(key);
+      const { ids, names } = await usersOf(ref);
+      if (ids.some((id) => !channels.some((c) => c.id === id))) return `Not changed: that key can't reach the channels ${names.join(", ")} posts to. It may be from another Buffer account.`;
+    } catch (e) {
+      return `Not changed: ${said(e)}`;
+    }
+  }
+  await changeConnection(ref, { name, key });
+  revalidatePath("/", "layout");
+  return "Saved.";
+}
+
+export async function removeBuffer(ref: string): Promise<string> {
+  await guard();
+  if (!(await connections()).some((c) => c.ref === ref && c.stored)) return "This one is set in Vercel, so it can't be removed here.";
+  const { names } = await usersOf(ref);
+  if (names.length) return `Not removed: ${names.join(", ")} post${names.length === 1 ? "s" : ""} through it. Choose other channels there first.`;
+  await dropConnection(ref);
+  revalidatePath("/", "layout");
+  return "Removed.";
+}
+
+export async function retryNetwork(id: number): Promise<string> {
+  await guard();
+  const message = await retryPublication(id);
+  revalidatePath("/posts");
+  return message;
 }
 
 /** Shares can't add up to more than 100%: scale them down proportionally if they do. */

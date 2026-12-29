@@ -16,19 +16,19 @@ afterEach(() => {
 const clear = () => KEYS.forEach((k) => delete process.env[k]);
 
 describe("publisher mode", () => {
-  it("is manual with no keys, buffer with a Buffer key, xapi only with all 4 X keys", () => {
+  it("is manual with no keys, buffer with a Buffer key, xapi only with all 4 X keys", async () => {
     clear();
-    expect(publisherMode()).toBe("manual");
+    expect(await publisherMode()).toBe("manual");
     process.env.BUFFER_API_KEY = "b";
-    expect(publisherMode()).toBe("buffer");
+    expect(await publisherMode()).toBe("buffer");
     process.env.X_API_KEY = "k";
     process.env.X_ACCESS_TOKEN = "t";
-    expect(publisherMode()).toBe("buffer"); // partial X keys don't count
+    expect(await publisherMode()).toBe("buffer"); // partial X keys don't count
     process.env.X_API_SECRET = "s";
     process.env.X_ACCESS_SECRET = "s";
-    expect(publisherMode()).toBe("xapi");
+    expect(await publisherMode()).toBe("xapi");
     process.env.PUBLISHER = "manual";
-    expect(publisherMode()).toBe("manual");
+    expect(await publisherMode()).toBe("manual");
   });
 });
 

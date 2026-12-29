@@ -2,7 +2,8 @@ import { and, isNull, desc, eq, inArray } from "drizzle-orm";
 import { resumeHook } from "workflow/api";
 import { FatalError } from "workflow";
 import { db, schema } from "../db";
-import { destinationsFor, mediaOf, publish, publishSide, copySide, notReady, unpublish, postUrl, crossPostToThreads, crossPostToInstagram } from "../publisher";
+import { destinationsFor, mediaOf, publish, publishSide, notReady, unpublish, postUrl } from "../publisher";
+import { contentOf, noteFirst, recordFirst, sendCopies, withdrawCopies } from "./publications";
 import { embedText } from "../llm";
 import { fitsTweet } from "../content/length";
 import { log } from "../log";
@@ -115,7 +116,7 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"]), d.destinations ? eq(schema.drafts.destinations, d.destinations) : isNull(schema.drafts.destinations)))
     .returning({ id: schema.drafts.id });
   if (!claimed) return null;
-  const content = { text, thread, imageUrl: v?.assetUrl ?? null, videoUrl: v?.videoUrl ?? null, selfReply: v?.selfReply ?? null };
+  const content = contentOf(d);
   let result: Awaited<ReturnType<typeof publish>> & { link?: string | null; service?: Service | null };
   try {
     const useMain = d.brand === "tech" && (!d.destinations || d.destinations.includes("twitter"));
@@ -136,6 +137,7 @@ export async function publishDraft(draftId: number): Promise<number | null> {
       tweetId: result.tweetId,
       replyTweetId: result.replyTweetId,
       externalId: result.externalId,
+      connection: result.connection ?? null,
       text,
       pillar: d.pillar,
       format: d.format,
@@ -144,50 +146,35 @@ export async function publishDraft(draftId: number): Promise<number | null> {
     })
     .returning();
   await setDraftStatus(draftId, "posted");
-  // Last, and best effort: the X post is already recorded, so a retry can't repeat it.
-  if (d.brand !== "tech" || d.destinations) {
-    const copies = await copySide(d.brand, content, result.service ?? null, d.destinations);
-    if (copies.length) {
-      const { notify } = await import("../telegram/send");
-      const name = brandName(await getSettings(), d.brand);
-      await notify(copies.map((c) => (c.error ? `⚠️ ${name} #${post.id}: ${SERVICE_NAMES[c.service]} failed: ${c.error.slice(0, 200)}` : `✅ ${name} #${post.id} also went to ${SERVICE_NAMES[c.service]}.`)).join("\n").replace(/[<>&]/g, ""));
-    }
-    return post.id;
-  }
-  const { crossPostThreads, crossPostInstagram } = await getSettings();
-  if (crossPostInstagram && v?.videoUrl) {
-    const r = await crossPostToInstagram({ text, videoUrl: v.videoUrl });
-    if (r.status !== "skipped") {
-      const { notify } = await import("../telegram/send");
-      await notify(r.status === "posted" ? `📸 Reel #${post.id} also went to Instagram.` : `⚠️ Reel #${post.id} is on X, but Instagram failed: ${(r.why ?? "").slice(0, 200).replace(/[<>&]/g, "")}`);
-    }
-  }
-  if (crossPostThreads) {
-    const r = await crossPostToThreads({ text, thread, imageUrl: v?.assetUrl ?? null, videoUrl: v?.videoUrl ?? null });
-    if (r.status !== "skipped") {
-      const { notify } = await import("../telegram/send");
-      await notify(r.status === "posted" ? `🧵 Post #${post.id} also went to Threads.` : `⚠️ Post #${post.id} is on X, but Threads failed: ${r.why.slice(0, 200).replace(/[<>&]/g, "")}`);
-    }
+  // Last, and best effort: the post is already recorded, so a retry can't repeat it.
+  try {
+    await recordFirst(post.id, result);
+    await sendCopies(post, content, result.service ?? null, d.destinations);
+  } catch (e) {
+    await log("publish", `networks of post ${post.id} not recorded: ${e instanceof Error ? e.message : e}`, { level: "error" });
   }
   return post.id;
 }
 
 /** Records the link of a post you published yourself (manual mode), so it shows up everywhere. */
 export async function attachTweet(postId: number, tweetId: string) {
-  await db().update(schema.posts).set({ tweetId, postedAt: new Date() }).where(eq(schema.posts.id, postId));
+  const [p] = await db().update(schema.posts).set({ tweetId, postedAt: new Date() }).where(eq(schema.posts.id, postId)).returning();
+  if (p) await noteFirst(p, { link: postUrl(tweetId) });
 }
 
 export async function deletePost(postId: number) {
   const [p] = await db().select().from(schema.posts).where(eq(schema.posts.id, postId));
   if (!p) return "Post not found.";
   const how = await unpublish(p);
+  const left = await withdrawCopies(p);
   await db().update(schema.posts).set({ deleted: true }).where(eq(schema.posts.id, postId));
-  if (how === "deleted") return p.brand === "tech" ? "Deleted from X." : "Deleted.";
-  if (p.brand !== "tech") return `Marked as deleted here. Delete it yourself on each network it went to${p.link ? `: ${p.link}` : "."}`;
+  const also = left.length ? ` Delete it yourself on ${left.map((r) => `${SERVICE_NAMES[r.service]}${r.link ? `: ${r.link}` : ""}`).join(", ")}.` : "";
+  if (how === "deleted") return `${p.brand === "tech" ? "Deleted from X." : "Deleted."}${also}`;
+  if (p.brand !== "tech" || (p.link && !p.tweetId)) return `Marked as deleted here. Delete it yourself on each network it went to${p.link ? `: ${p.link}` : "."}${also}`;
   const url = postUrl(p.tweetId);
-  return url
+  return (url
     ? `Marked as deleted here. Delete it on X yourself: ${url} (⋯ → Delete). Only the paid X API can delete for you.`
-    : "Marked as deleted here. If it's already on X, delete it from your profile (⋯ → Delete).";
+    : "Marked as deleted here. If it's already on X, delete it from your profile (⋯ → Delete).") + also;
 }
 
 export async function latestPendingDraft() {

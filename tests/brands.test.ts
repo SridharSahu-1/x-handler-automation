@@ -23,9 +23,13 @@ const ch = (id: string, service: string): Ch => ({ id, name: id, service, isDisc
 let buffer: Record<string, Ch[]> = {};
 let created: { key: string; channelId: string; input: Record<string, unknown> }[] = [];
 let failOn: string[] = [];
+/** Channels that never answer, and how Buffer answers an upload (null: it refuses). */
+let silent: string[] = [];
+let uploads: object | null = null;
 
 beforeAll(async () => {
   process.env.DATABASE_URL = "pglite:";
+  process.env.SESSION_SECRET = "test-secret";
   process.env.LLM_MOCK = "1";
   const { migrate } = await import("drizzle-orm/pglite/migrator");
   const { db } = await import("@/lib/db");
@@ -42,13 +46,18 @@ beforeEach(async () => {
   const { db, schema } = await import("@/lib/db");
   await db().delete(schema.settings);
   await db().delete(schema.postSlots);
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+  await db().delete(schema.bufferConnections);
+  uploads = null;
+  silent = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url).includes("uploads.buffer.com")) return uploads ? Response.json(uploads) : Response.json({ error: "insufficient_scope" }, { status: 403 });
     const key = String((init?.headers as Record<string, string>)?.Authorization).replace("Bearer ", "");
     const { query, variables } = JSON.parse(String(init?.body ?? "{}"));
-    if (query?.includes("organizations")) return Response.json({ data: { account: { organizations: [{ id: "o" }] } } });
+    if (query?.includes("organizations")) return buffer[key] ? Response.json({ data: { account: { organizations: [{ id: `o-${key}` }] } } }) : Response.json({ errors: [{ message: "bad key" }] }, { status: 401 });
     if (query?.includes("channels(")) return Response.json({ data: { channels: buffer[key] ?? [] } });
     if (query?.includes("createPost")) {
       const id = variables.input.channelId as string;
+      if (silent.includes(id)) throw new TypeError("fetch failed");
       if (failOn.includes(id)) return Response.json({ data: { createPost: { __typename: "InvalidInputError", message: "no" } } });
       created.push({ key, channelId: id, input: variables.input });
       const externalLink = id.startsWith("x-") ? "https://x.com/me/status/123" : `https://www.instagram.com/reel/${id}`;
@@ -106,16 +115,19 @@ describe("where posts go", () => {
     expect(created.map(c => c.channelId)).toEqual(["ig-comedy"]);
   });
   it("remembers the main Threads channel, so connecting another one later changes nothing", async () => {
-    const { bufferThreadsChannelId } = await import("@/lib/publisher/buffer");
+    const { mainChannel } = await import("@/lib/publisher/buffer");
+    const bufferThreadsChannelId = () => mainChannel("threads");
     expect(await bufferThreadsChannelId()).toBe("th-main");
     buffer.main.unshift(ch("th-new", "threads"));
     expect(await bufferThreadsChannelId()).toBe("th-main");
   });
   it("posts to no Threads at all rather than guess between two", async () => {
     buffer.main.unshift(ch("th-new", "threads"));
-    const { crossPostToThreads } = await import("@/lib/publisher");
-    expect(await crossPostToThreads({ text: "x" })).toMatchObject({ status: "failed", why: expect.stringContaining("several Threads channels") });
-    expect(created).toEqual([]);
+    const { publishDraft } = await import("@/lib/actions/drafts");
+    const { publicationsOf } = await import("@/lib/actions/publications");
+    const id = (await publishDraft(await draft("tech")))!;
+    expect(created.map((c) => c.channelId)).toEqual(["x-main"]);
+    expect(await publicationsOf(id)).toMatchObject([{ service: "twitter", status: "sent" }, { service: "threads", status: "failed", error: expect.stringContaining("several Threads channels") }]);
   });
   it("won't post for an account that isn't connected, and keeps the draft", async () => {
     const { decide, publishDraft, getDraft } = await import("@/lib/actions/drafts");
@@ -338,5 +350,105 @@ describe("the accounts page", () => {
     expect(await mainChannel("threads")).toBeNull();
     const { handleOf } = await import("@/lib/brands");
     expect(handleOf(await (await import("@/lib/settings")).getSettings(), "tech")).toBe("main.reels");
+  });
+});
+
+describe("several Buffer accounts", () => {
+  const act = () => import("@/app/(dashboard)/actions");
+  const form = (o: Record<string, string>) => { const f = new FormData(); for (const [k, v] of Object.entries(o)) f.set(k, v); return f; };
+  const add = async (name: string, key: string) => (await act()).addBuffer("", form({ name, key }));
+  const refOf = async (name: string) => (await (await import("@/lib/publisher/connections")).connections()).find((c) => c.name === name)!.ref;
+
+  it("stores a key encrypted, once, and only when it works", async () => {
+    buffer.second = [ch("ig-2", "instagram")];
+    expect(await add("Second", "wrong")).toContain("bad key");
+    expect(await add("Second", "second")).toContain("added with 1 channel ");
+    expect(await add("Again", "second")).toContain("already here");
+    buffer.main2 = [];
+    expect(await add("second", "main2")).toContain("already a Buffer account with that name");
+    const { db, schema } = await import("@/lib/db");
+    const [row] = await db().select().from(schema.bufferConnections);
+    expect(JSON.stringify(row)).not.toContain('"second"');
+    process.env.SESSION_SECRET = "changed";
+    const { lookAround } = await import("@/lib/publisher/buffer");
+    const all = await lookAround();
+    process.env.SESSION_SECRET = "test-secret";
+    expect(all[0].channels).toHaveLength(2); // the other one still works
+    expect(all[1].problem).toContain("Paste it again");
+  });
+
+  it("lets one account, the main one included, mix channels from two of them", async () => {
+    buffer.second = [ch("ig-2", "instagram"), ch("th-2", "threads")];
+    await add("Second", "second");
+    const { saveBrand, removeBuffer, changeBuffer } = await act();
+    expect(await saveBrand("", form({ brand: "tech", threads: "th-2" }))).toBe("Saved.");
+    buffer.main.push(ch("x-c", "twitter"));
+    expect(await saveBrand("", form({ brand: "comedy", twitter: "x-c", instagram: "ig-2", reels: "twitter" }))).toBe("Saved.");
+    const { publishDraft } = await import("@/lib/actions/drafts");
+    await publishDraft(await draft("tech"));
+    const reel = await draft("comedy");
+    await (await import("@/lib/actions/drafts")).setDestinations(reel, ["twitter", "instagram"]);
+    await publishDraft(reel);
+    expect(created.map((c) => [c.key, c.channelId])).toEqual([["main", "x-main"], ["second", "th-2"], ["main", "x-c"], ["second", "ig-2"]]);
+    const ref = await refOf("Second");
+    expect(await removeBuffer(ref)).toContain("Not removed");
+    buffer.other = [];
+    expect(await changeBuffer("", form({ ref, name: "Second", key: "other" }))).toContain("can't reach the channels");
+    expect(await changeBuffer("", form({ ref, name: "Renamed", key: "" }))).toBe("Saved.");
+    expect(await saveBrand("", form({ brand: "tech" }))).toBe("Saved.");
+    expect(await saveBrand("", form({ brand: "comedy" }))).toBe("Saved.");
+    expect(await removeBuffer(ref)).toBe("Removed.");
+    expect(await removeBuffer("env")).toContain("Vercel");
+  });
+
+  it("works with no key in Vercel at all", async () => {
+    delete process.env.BUFFER_API_KEY;
+    delete process.env.BUFFER_CHANNEL_ID;
+    const { publisherMode } = await import("@/lib/publisher");
+    expect(await publisherMode()).toBe("manual");
+    await add("Only", "main");
+    expect(await publisherMode()).toBe("buffer");
+    const { publishDraft } = await import("@/lib/actions/drafts");
+    await publishDraft(await draft("tech"));
+    expect(created.map((c) => c.channelId)).toEqual(["x-main", "th-main"]);
+  });
+
+  it("uploads a video once for every channel, and sends its address when it can't", async () => {
+    await setComedy({ channels: { threads: "th-c", instagram: "ig-c" } });
+    await (await import("@/lib/settings")).setSetting("channelHome", { "th-c": { ref: "env", org: "o" }, "ig-c": { ref: "env", org: "o" } });
+    const { publishDraft } = await import("@/lib/actions/drafts");
+    await publishDraft(await draft("comedy"));
+    expect(created.map((c) => c.input.assets)).toEqual([[{ video: { url: "https://b/v.mp4" } }], [{ video: { url: "https://b/v.mp4" } }]]);
+    created = [];
+    uploads = { id: "asset1", status: "ready" };
+    await publishDraft(await draft("comedy"));
+    expect(created.map((c) => c.input.assets)).toEqual([[{ video: { id: "asset1" } }], [{ video: { id: "asset1" } }]]);
+    expect(vi.mocked(fetch).mock.calls.filter(([u, i]) => String(u).includes("uploads") && String(i?.body).includes("v.mp4"))).toHaveLength(3); // two refused, one kept
+  });
+
+  it("keeps a record per network, and sends a failed one again only once", async () => {
+    await setComedy({ channels: { threads: "th-c", instagram: "ig-c" } });
+    failOn = ["ig-c"];
+    const { publishDraft } = await import("@/lib/actions/drafts");
+    const { publicationsOf, retryPublication } = await import("@/lib/actions/publications");
+    const id = (await publishDraft(await draft("comedy")))!;
+    const [first, copy] = await publicationsOf(id);
+    expect(first).toMatchObject({ service: "threads", status: "sent", connection: "env", channelId: "th-c" });
+    expect(copy).toMatchObject({ service: "instagram", status: "failed" });
+    failOn = [];
+    created = [];
+    const said = await Promise.all([retryPublication(copy.id), retryPublication(copy.id)]);
+    expect(said.sort()).toEqual(["It's already being sent.", "Sent to Instagram."]);
+    expect(created.map((c) => c.channelId)).toEqual(["ig-c"]);
+    expect((await publicationsOf(id))[1]).toMatchObject({ status: "sent", link: "https://www.instagram.com/reel/ig-c", error: null });
+    expect(await retryPublication(first.id)).toBe("It's already being sent.");
+  });
+
+  it("says it isn't sure when Buffer never answered", async () => {
+    await setComedy({ channels: { threads: "th-c", instagram: "ig-c" } });
+    silent = ["ig-c"];
+    const { publishDraft } = await import("@/lib/actions/drafts");
+    const { publicationsOf } = await import("@/lib/actions/publications");
+    expect((await publicationsOf((await publishDraft(await draft("comedy")))!))[1]).toMatchObject({ status: "unsure" });
   });
 });

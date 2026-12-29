@@ -2,7 +2,7 @@
 
 import { useTransition, useState } from "react";
 import { Button } from "./ui";
-import { deletePostAction, markReply, toggleReplyTarget, deleteVoiceSample, profileAction, refreshTrends, runReplies, newDraft } from "@/app/(dashboard)/actions";
+import { retryNetwork, deletePostAction, markReply, toggleReplyTarget, deleteVoiceSample, profileAction, refreshTrends, runReplies, newDraft } from "@/app/(dashboard)/actions";
 
 function useAct() {
   const [pending, start] = useTransition();
@@ -21,6 +21,20 @@ export function DeletePostButton({ id }: { id: number }) {
     </span>
   ) : (
     <button className="text-red-500 hover:underline" onClick={() => setConfirm(true)}>Delete</button>
+  );
+}
+
+/** When it isn't known whether it went out, sending again could post it twice: that is asked first. */
+export function RetryNetwork({ id, unsure, name }: { id: number; unsure: boolean; name: string }) {
+  const { pending, run, msg } = useAct();
+  const [asked, setAsked] = useState(false);
+  if (unsure && !asked) return <button className="underline" onClick={() => setAsked(true)}>Try again…</button>;
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      {unsure && <span>Check {name} first: it may already be there.</span>}
+      <button className="underline disabled:opacity-50" disabled={pending} onClick={() => run(() => retryNetwork(id))}>{pending ? "Sending…" : unsure ? "It isn't there, send it" : "Try again"}</button>
+      {msg && <span role="status" className="text-muted">{msg}</span>}
+    </span>
   );
 }
 

@@ -104,7 +104,8 @@ Good to know:
 
 - A channel belongs to one account. To give one of the main account's to another, set it to "Not used" on the main card first.
 - A news story is used by one account only, so they never post the same thing.
-- Buffer's free plan holds 3 channels. For more, connect the account in a second Buffer account and set `BUFFER_API_KEY_<ID>`; its card shows the exact name.
+- Buffer's free plan holds 3 channels. For more, add another Buffer account at the top of Dashboard > Accounts: any number of them, and any account (the main one too) can use channels from several. Keys are stored encrypted with `SESSION_SECRET`; if you change that, paste them again. Keys set in Vercel (`BUFFER_API_KEY`, `BUFFER_API_KEY_<NAME>`) keep working.
+- The Posts page shows every network a post went to, with its link, its numbers and **Try again** when one failed.
 - In Telegram, `/new`, `/add`, `/reel` and `/story` ask which account. On every draft, 📍 picks the networks and 🔀 gives it to another account; a reel that shows a handle is then made again with the new one before it can be approved. The Drafts page has the same controls.
 - Instagram needs an image or a video, so a post without one skips it.
 - Unanswered daily drafts publish at their slot when they pass the quality checks. `/accounts` shows what's connected, and `/stats` splits the numbers by account.
@@ -176,7 +177,7 @@ The app supports three ways to post, and picks one from the keys you set:
 
 Buffer free limits (Oct 2026): 3 channels, 10 queued posts per channel, 1 API key, ~1,000 API requests per channel per 30 days.
 This app uses roughly 8–10 requests per post, so 3 posts a day (about 90 a month) fits, without much room to spare.
-Images and videos are attached by URL, which Buffer has deprecated and **removes on April 14, 2027**; before then the app must switch to its upload API (needs a key with `assets:write`).
+Images and videos are uploaded to Buffer first, which needs a key with `assets:read` and `assets:write` (keys made before December 3, 2026 lack them). With an older key the app sends the file's address instead, which Buffer **stops accepting on April 14, 2027**: make a new key before then.
 Buffer can't fetch private or localhost images, so the Blob store must be **public** (and images only attach in production).
 
 Why not log in to X with a headless browser? X's automation rules forbid non-API scripting of the website, and it's the

@@ -4,3 +4,6 @@ public/generated
 samples
 lib/video/toys
 __pycache__
+
+# Browser profiles left by the toy renderer
+tools/toys/prof-*

@@ -10,7 +10,7 @@ import { notify, tg, ownerChatId } from "./send";
 
 async function postLink(tweetId: string | null) {
   const url = postUrl(tweetId);
-  if (!url || publisherMode() !== "xapi") return url;
+  if (!url || (await publisherMode()) !== "xapi") return url;
   try {
     const { me } = await import("@/lib/x/client");
     return `https://x.com/${(await me()).username}/status/${tweetId}`;

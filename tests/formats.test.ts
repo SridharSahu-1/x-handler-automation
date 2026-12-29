@@ -185,17 +185,4 @@ describe("threads (Meta) cross-post", () => {
     expect(chain.metadata?.threads.thread.map((t) => t.text)).toEqual(["hook", "two", "three"]);
     expect(chain.metadata?.threads.thread[1].assets).toEqual([]);
   });
-
-  it("never throws and skips in dry run", async () => {
-    process.env.BUFFER_API_KEY = "k";
-    process.env.DRY_RUN = "1";
-    const { crossPostToThreads } = await import("@/lib/publisher");
-    expect(await crossPostToThreads({ text: "x" })).toMatchObject({ status: "skipped" });
-    delete process.env.DRY_RUN;
-    process.env.BUFFER_THREADS_CHANNEL_ID = "th";
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ data: { createPost: { __typename: "InvalidInputError", message: "too long" } } }));
-    expect(await crossPostToThreads({ text: "x" })).toMatchObject({ status: "failed", why: expect.stringContaining("too long") });
-    delete process.env.BUFFER_API_KEY;
-    delete process.env.BUFFER_THREADS_CHANNEL_ID;
-  });
 });

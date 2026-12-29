@@ -13,6 +13,7 @@ import { suggestRepliesFor, suggestRepliesTo, fetchTweet, replyIntentUrl, canSea
 import { recordRating } from "../actions/learning";
 import { publisherMode, canEditProfile } from "../publisher";
 import { tweetIdFromUrl } from "../publisher/buffer";
+import { hasBuffer } from "../publisher/connections";
 import { getBotState, setBotState, saveInterviewAnswer, draftStyleCard, finishOnboarding, resetInterview } from "../actions/onboarding";
 import { proposeProfile, applyProfileChange, proposeAvatar, proposeBanner, PROFILE_EDIT_URL } from "../actions/profile";
 import { INTERVIEW_QUESTIONS } from "../content/voice";
@@ -279,11 +280,11 @@ async function followersLine() {
 
 /** One line for /status: whether posts also go to Threads. */
 async function threadsStatus(enabled: boolean) {
-  if (!optionalEnv("BUFFER_API_KEY")) return "";
+  if (!(await hasBuffer())) return "";
   if (!enabled) return "Threads: off (Settings → Also post to Threads)";
   try {
-    const { bufferThreadsChannelId } = await import("../publisher/buffer");
-    return (await bufferThreadsChannelId()) ? "Threads: ✅ connected, every post is copied there" : "Threads: not connected in Buffer";
+    const { mainChannel } = await import("../publisher/buffer");
+    return (await mainChannel("threads")) ? "Threads: ✅ connected, every post is copied there" : "Threads: not connected in Buffer";
   } catch (e) {
     return `Threads: couldn't check Buffer (${e instanceof Error ? e.message.slice(0, 80) : e})`;
   }
@@ -494,7 +495,7 @@ export function getBot() {
       [
         s.paused ? "⏸ PAUSED" : "▶️ Running",
         isDryRun() ? "🧪 DRY_RUN on (not posting to X)" : "",
-        `Posting via: ${{ xapi: "X API", buffer: "Buffer (free)", manual: "you (I prepare it, you tap post)" }[publisherMode()]}`,
+        `Posting via: ${{ xapi: "X API", buffer: "Buffer (free)", manual: "you (I prepare it, you tap post)" }[await publisherMode()]}`,
         await threadsStatus(s.crossPostThreads),
         await followersLine(),
         `Next slot: ${fmtLocal(next, s.timezone)}`,
@@ -561,7 +562,7 @@ export function getBot() {
   bot.command("replies", async (ctx) => {
     await start(replySuggestions, []);
     return ctx.reply(
-      publisherMode() === "xapi" || canSearchPosts()
+      (await publisherMode()) === "xapi" || canSearchPosts()
         ? "Looking for fresh posts in your niche to reply to. Ideas arrive here in a minute or two, each with a button that opens X's reply box pre-filled. You press Post."
         : "Paste any X post link here and I'll draft replies. Sending a few accounts to check… (add EXA_API_KEY and I'll find posts for you)",
     );

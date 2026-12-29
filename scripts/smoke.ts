@@ -55,14 +55,16 @@ async function check(name: string, fn: () => Promise<string>) {
 
   const { publisherMode } = await import("../lib/publisher");
   await check("publisher", async () => {
-    const mode = publisherMode();
+    const mode = await publisherMode();
     return { xapi: "X API (paid, fully automatic)", buffer: "Buffer (free, auto-posts)", manual: "manual (free: Telegram hands you each post, you tap Post)" }[mode];
   });
 
   await check("buffer", async () => {
-    if (!process.env.BUFFER_API_KEY) return "skipped (no key)";
-    const { bufferChannelId } = await import("../lib/publisher/buffer");
-    return `X channel ${await bufferChannelId()}`;
+    const { lookAround } = await import("../lib/publisher/buffer");
+    const all = await lookAround();
+    const down = all.find((x) => x.problem);
+    if (down) throw new Error(`${down.connection.name}: ${down.problem}`);
+    return all.map((x) => `${x.connection.name}: ${x.channels.length} channels`).join(", ") || "skipped (no key)";
   });
 
   await check("x:read post (oEmbed)", async () => {

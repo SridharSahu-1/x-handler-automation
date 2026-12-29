@@ -104,6 +104,8 @@ export type GateScores = {
   notes?: string;
 };
 
+export type PostStats = { impressions: number; likes: number; replies: number; reposts: number; quotes: number; bookmarks: number; profileClicks: number };
+
 export const settings = pgTable("settings", {
   key: text("key").primaryKey(),
   value: jsonb("value").notNull(),
@@ -168,6 +170,8 @@ export const posts = pgTable("posts", {
   tweetId: text("tweet_id"), // null until known (buffer still sending, or manual and you haven't sent the link)
   replyTweetId: text("reply_tweet_id"),
   externalId: text("external_id"), // Buffer post id
+  /** The Buffer account it went through (lib/publisher/connections.ts). */
+  connection: text("connection"),
   text: text("text").notNull(),
   pillar: text("pillar"),
   format: text("format"),
@@ -175,6 +179,37 @@ export const posts = pgTable("posts", {
   embedding: jsonb("embedding").$type<number[]>(),
   deleted: boolean("deleted").default(false).notNull(),
   postedAt: timestamp("posted_at").defaultNow().notNull(),
+});
+
+/** One network a post went to. A post has one for each, the first included. */
+export const publications = pgTable(
+  "publications",
+  {
+    id: serial("id").primaryKey(),
+    postId: integer("post_id").notNull(),
+    service: text("service").$type<Service>().notNull(),
+    /** The Buffer channel and the Buffer account it is in (lib/publisher/connections.ts). Null when it didn't go through Buffer. */
+    channelId: text("channel_id"),
+    connection: text("connection"),
+    externalId: text("external_id"), // Buffer post id
+    /** unsure: no clear answer came back, so it may be out. */
+    status: text("status").$type<"sending" | "sent" | "failed" | "unsure">().notNull().default("sending"),
+    link: text("link"),
+    error: text("error"),
+    stats: jsonb("stats").$type<PostStats>(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("publications_post_service_idx").on(t.postId, t.service)],
+);
+
+/** Buffer accounts added on the dashboard. `secret` is encrypted (lib/secrets.ts). */
+export const bufferConnections = pgTable("buffer_connections", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  secret: text("secret").notNull(),
+  hint: text("hint").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
 export const metrics = pgTable("metrics", {

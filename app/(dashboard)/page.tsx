@@ -37,7 +37,7 @@ async function Overview() {
     ["Tavily", optionalEnv("TAVILY_API_KEY")],
     ["Exa", optionalEnv("EXA_API_KEY")],
     ["Serper", optionalEnv("SERPER_API_KEY")],
-    [`Posting: ${{ xapi: "X API", buffer: "Buffer", manual: "manual (you tap post)" }[publisherMode()]}`, true],
+    [`Posting: ${{ xapi: "X API", buffer: "Buffer", manual: "manual (you tap post)" }[await publisherMode()]}`, true],
     ["Telegram", optionalEnv("TELEGRAM_BOT_TOKEN")],
     ["Blob", optionalEnv("BLOB_READ_WRITE_TOKEN")],
   ] as const;

@@ -22,6 +22,9 @@ const tick = "flex items-center gap-2 text-sm font-normal";
 export type ChannelOption = BufferChannel & { usedBy?: string };
 
 function ChannelPicker({ channels, available, fixed = {}, main = false }: { channels: Channels; available: ChannelOption[]; fixed?: Partial<Record<keyof Channels, boolean>>; main?: boolean }) {
+  const several = new Set(available.map((c) => c.ref)).size > 1;
+  // Kept in the list while its Buffer account doesn't answer, so saving something else doesn't drop it.
+  const lost = (id?: string) => id && id !== NO_CHANNEL && !available.some((c) => c.id === id);
   return (
     <div className="grid gap-3 sm:grid-cols-3">
       {SERVICES.map((service) => (
@@ -33,7 +36,8 @@ function ChannelPicker({ channels, available, fixed = {}, main = false }: { chan
             <select name={service} defaultValue={channels[service] ?? ""} className={inputCls}>
               <option value="">{main ? "Automatic" : "Not used"}</option>
               {main && service !== "twitter" && <option value={NO_CHANNEL}>Not used</option>}
-              {available.filter((c) => c.service === service).map((c) => <option key={c.id} value={c.id} disabled={!!c.usedBy}>{c.name}{c.usedBy ? ` (used by ${c.usedBy})` : ""}</option>)}
+              {lost(channels[service]) && <option value={channels[service]}>Current channel (Buffer doesn&apos;t list it now)</option>}
+              {available.filter((c) => c.service === service).map((c) => <option key={c.id} value={c.id} disabled={!!c.usedBy}>{c.name}{several ? ` · ${c.via}` : ""}{c.usedBy ? ` (used by ${c.usedBy})` : ""}</option>)}
             </select>
           )}
         </label>

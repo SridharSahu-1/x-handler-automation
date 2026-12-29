@@ -183,7 +183,7 @@ export async function generateReplySuggestions(): Promise<number> {
     (await db().select({ t: schema.replySuggestions.tweetId }).from(schema.replySuggestions).where(gte(schema.replySuggestions.createdAt, new Date(Date.now() - 3 * 864e5)))).map((r) => r.t),
   );
   const { publisherMode } = await import("../publisher");
-  const viaApi = publisherMode() === "xapi";
+  const viaApi = (await publisherMode()) === "xapi";
   if (!viaApi && !canSearchPosts()) return -1;
   const candidates = viaApi ? await candidatesFromTargets(Math.max(0, s.dailyXReadBudget), already) : await candidatesFromSearch(s.pillars, already);
   if (!candidates.length) return 0;

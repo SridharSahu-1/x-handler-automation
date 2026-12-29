@@ -48,6 +48,8 @@ export type Settings = {
   brands: Record<Brand, Partial<BrandSettings>>;
   /** Which Buffer channels are the main account's. Filled in the first time there is only one it can be. */
   mainChannels: Channels;
+  /** Which Buffer account (lib/publisher/connections.ts) and organisation each channel in use belongs to. */
+  channelHome: Record<string, { ref: string; org: string }>;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -88,6 +90,7 @@ export const DEFAULT_SETTINGS: Settings = {
   xHandle: "",
   brands: {},
   mainChannels: {},
+  channelHome: {},
 };
 
 export async function getSettings(): Promise<Settings> {

@@ -30,7 +30,8 @@ export async function draftsList(limit = 30) {
 export async function postsWithMetrics(limit = 100) {
   const posts = await db().select().from(schema.posts).orderBy(desc(schema.posts.id)).limit(limit);
   const ms = posts.length ? await db().select().from(schema.metrics).where(inArray(schema.metrics.postId, posts.map((p) => p.id))) : [];
-  return posts.map((p) => ({ ...p, metrics: ms.filter((m) => m.postId === p.id) }));
+  const nets = posts.length ? await db().select().from(schema.publications).where(inArray(schema.publications.postId, posts.map((p) => p.id))).orderBy(schema.publications.id) : [];
+  return posts.map((p) => ({ ...p, metrics: ms.filter((m) => m.postId === p.id), networks: nets.filter((n) => n.postId === p.id) }));
 }
 
 export async function logsList(limit = 200) {
