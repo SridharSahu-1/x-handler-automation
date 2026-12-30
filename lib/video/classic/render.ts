@@ -6,15 +6,17 @@ import { promisify } from "node:util";
 import { renderAsync } from "@resvg/resvg-js";
 import ffmpegStatic from "ffmpeg-static";
 import type { ReelSpec } from "../../db/schema";
-import { beatFrame, flight, type Vec3 } from "../astra-motion.mjs";
+import { beatFrame, type Vec3 } from "../astra-motion.mjs";
 import { soundtrack, voiceTrack, type Cue } from "../audio";
-import { castOf, hostOf } from "../cast";
+import { castOf, ROLES, type Role } from "../cast";
 import { ICONS } from "../icons";
-import { ACCENTS, badge, card, clamp, easeInOut, easeOut, f, glyph, INK, PAPER, pop, type Theme } from "../look";
-import { mascot, type Pose } from "./mascot";
-import { BPM, captionChunks, emphasised, FPS, stat, timeline, wordCues, type Station } from "../script";
+import { ACCENTS, badge, card, clamp, easeInOut, easeOut, f, glyph, icon, INK, PAPER, pop, type Theme } from "../look";
+import { dress, fromRole, portrait, type Person, type Pose } from "./people";
+import { FIRST, PALETTES, type Palette } from "./design";
+import { trackOf } from "../tracks";
+import { captionChunks, emphasised, FPS, stat, timeline, wordCues, type Station } from "../script";
 import type { Photos } from "./photos";
-import { drawShow, focus, moments, perch, prepareShow } from "./shows";
+import { ALONE, drawShow, focus, moments, perch, prepareShow } from "./shows";
 import { layout, outline, type Block } from "../type";
 import { envelope, type Voice } from "../voice";
 
@@ -37,29 +39,42 @@ const GLOW_H = 160;
 const LEAVE = 0.2;
 const HOP = 0.42;
 /** What a part of each picture sounds like as it arrives. */
-const SOUNDS: Record<string, Cue["sound"] | undefined> = { photo: "swipe", alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop" };
+const SOUNDS: Record<string, Cue["sound"] | undefined> = { photo: "swipe", alerts: "ding", terminal: "key", source: "swipe", chat: "pop", cards: "pop", flow: "pop", versus: "pop", giant: "pop", timeline: "pop", split: "swipe", screen: "ding", bars: "swipe", checklist: "pop", map: "ding", quote: "swipe" };
 
-export type Scene = { stations: Station[]; seconds: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The backdrop behind it: GLOW_W×GLOW_H RGB. */ glowAt: (frame: number) => Uint8Array };
+export type Scene = { stations: Station[]; seconds: number; /** The moment that makes the best cover: the whole hook is lit. */ cover: number; frames: number; /** Sound effects, timed to the picture. */ cues: Cue[]; /** The sharp layer, on transparency. */ svgAt: (frame: number) => string; /** The backdrop behind it: GLOW_W×GLOW_H RGB. */ glowAt: (frame: number) => Uint8Array };
 
 /** Everything needed to draw any frame, in any order: each frame depends only on its own time. */
 export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: string; voice?: Voice | null; photos?: Photos }): Promise<Scene> {
   const { voice } = opts;
-  const { stations, seconds } = timeline(spec, voice?.lines.map((l) => l.length / voice.rate));
-  const accent = ACCENTS[opts.seed % ACCENTS.length];
+  const { stations, seconds, beat } = timeline(spec, voice?.lines.map((l) => l.length / voice.rate));
+  const design = spec.design ?? FIRST;
+  const palette: Palette = PALETTES[design.palette] ?? { ...PALETTES.paper, paper: PAPER, ink: INK, accent: ACCENTS[opts.seed % ACCENTS.length] };
+  const { accent, paper: LIGHT, ink: DARK } = palette;
+  const bpm = Math.round(60 / beat);
   const skit = spec.style === "skit";
-  const hostLook = hostOf(spec);
   const { cast, speaker } = castOf(spec);
+  // Whoever the script describes is drawn from that description; the rest look like what they're called. Someone who
+  // isn't a person (an AI, a bank) has no face: they get their icon.
+  const drawn = new Map((spec.people ?? []).map((p, k) => [p.label.trim().toLowerCase(), dress(p, opts.seed, k)]));
+  const looks = cast.map((c, k): Person | null => drawn.get(c.label?.trim().toLowerCase() ?? "") ?? ((ROLES as readonly string[]).includes(c.look) ? fromRole(c.look as Role, c.label ?? c.look, spec.scenes.find((x) => x.label === c.label)?.voice ?? "male", opts.seed, k) : null));
+  const presenter = skit ? looks[0] : spec.presenter === "person" ? ([...drawn.values()][0] ?? null) : null;
+  const staging = skit ? design.staging : "";
   const last = stations.length - 1;
   // Snapped to the beat's exact frame, so picture and sound land together.
-  const land = stations.map((s) => beatFrame(s.start / (60 / BPM), BPM, FPS) / FPS);
+  const land = stations.map((s) => beatFrame(s.start / beat, bpm, FPS) / FPS);
   const loud = voice?.lines.map((l) => envelope(l, voice.rate, 1 / FPS));
 
   // Dark to open and close, light in between, and dark again for bad news: the change itself keeps you watching.
   const themes: Theme[] = [];
   stations.forEach((s, i) => {
     const beat = spec.scenes[i - 1];
-    themes.push(s.kind !== "beat" ? INK : skit ? PAPER : beat.show?.tone === "bad" ? INK : themes[i - 1] === PAPER && themes[i - 2] === PAPER ? INK : PAPER);
+    if (s.kind !== "beat") themes.push(design === FIRST || (s.kind === "hook" ? opts.seed % 2 : opts.seed % 3) ? DARK : LIGHT);
+    else if (skit) themes.push(staging === "close" && speaker[i] ? DARK : LIGHT);
+    else themes.push(beat.show?.tone === "bad" ? DARK : themes[i - 1] === LIGHT && themes[i - 2] === LIGHT ? DARK : LIGHT);
   });
+
+  /** How the opening and the ending fill the frame. */
+  const openOn = (i: number) => (skit && i === last && staging !== "text" ? "stage" : i ? design.ending : design.opening);
 
   const scenes = await Promise.all(stations.map(async (s, i) => {
     const words = s.text.trim().split(/\s+/);
@@ -67,8 +82,9 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const beat = spec.scenes[i - 1];
     if (s.kind !== "beat") {
       const strong = emphasised(words, s.kind === "hook" ? spec.hookEmphasis : spec.endEmphasis);
-      const head = await layout(s.text, { width: 900, lines: 3, max: 116, min: 68, face: (k) => (strong.has(k) ? "serif" : "bold") });
-      return { head, strong, cues, captions: [], label: null, show: skit && s.kind === "end" ? null : await prepareShow(undefined, s.icon, null) };
+      const face = (k: number) => (strong.has(k) ? "serif" as const : "bold" as const);
+      const head = await layout(s.text, openOn(i) === "poster" ? { width: 900, lines: 4, max: 176, min: 84, face } : { width: 900, lines: 3, max: 116, min: 68, face });
+      return { head, strong, cues, captions: [], label: null, show: skit && s.kind === "end" && staging !== "text" ? null : await prepareShow(undefined, s.icon, null), said: null };
     }
     let k = 0;
     const captions = await Promise.all(captionChunks(s.text).map(async (part) => {
@@ -79,7 +95,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const titleWords = beat.title?.trim().split(/\s+/).filter(Boolean) ?? [];
     const strong = emphasised(titleWords, beat.emphasis);
     const head = titleWords.length && !skit ? await layout(titleWords.join(" "), { width: 880, lines: 2, max: 84, min: 54, face: (n) => (strong.has(n) ? "serif" : "bold") }) : null;
-    return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text), opts.photos?.get(i - 1)) };
+    return { head, strong, cues, captions, label: s.label && skit ? await outline(s.label) : null, show: skit ? null : await prepareShow(beat.show, s.icon, stat(s.text), opts.photos?.get(i - 1), design), said: staging === "text" ? await layout(s.text, { width: 620, lines: 4, max: 58, min: 44 }) : null };
   }));
   const handle = opts.handle ? await outline(`@${opts.handle}`) : null;
 
@@ -89,7 +105,12 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const at = (t: number) => Math.max(0, land.findLastIndex((l) => t >= l));
 
   function backdrop(th: Theme, t: number) {
-    if (th === PAPER) return `<path d="${Array.from({ length: 12 }, (_, k) => `M${k * 98 + 1} 0V${H}`).join("")}${Array.from({ length: 20 }, (_, k) => `M0 ${k * 98 + 20}H${W}`).join("")}" stroke="#000" stroke-opacity="0.028" stroke-width="2"/>`;
+    const line = th.ink, soft = th === LIGHT ? 0.05 : 0.045;
+    if (design.backdrop === "plain") return "";
+    if (design.backdrop === "dots") return `<path d="${Array.from({ length: 13 * 22 }, (_, k) => `M${(k % 13) * 90} ${Math.floor(k / 13) * 90 + 10}h.1`).join("")}" stroke="${line}" stroke-opacity="${soft * 1.7}" stroke-width="9" stroke-linecap="round"/>`;
+    if (design.backdrop === "rays") return `<path d="${Array.from({ length: 12 }, (_, k) => { const a = (k * Math.PI) / 6 + t * 0.05; return `M540 900L${f(540 + Math.cos(a) * 1500)} ${f(900 + Math.sin(a) * 1500)}L${f(540 + Math.cos(a + 0.26) * 1500)} ${f(900 + Math.sin(a + 0.26) * 1500)}Z`; }).join("")}" fill="${line}" opacity="${soft * 0.8}"/>`;
+    if (design.backdrop === "stripes") return `<path d="${Array.from({ length: 24 }, (_, k) => { const x = k * 130 - 1100 + ((t * 14) % 130); return `M${f(x)} ${H}L${f(x + 1100)} 0`; }).join("")}" stroke="${line}" stroke-opacity="${soft * 0.7}" stroke-width="38"/>`;
+    if (th === LIGHT) return `<path d="${Array.from({ length: 12 }, (_, k) => `M${k * 98 + 1} 0V${H}`).join("")}${Array.from({ length: 20 }, (_, k) => `M0 ${k * 98 + 20}H${W}`).join("")}" stroke="#000" stroke-opacity="0.028" stroke-width="2"/>`;
     return slabs.map((s) => {
       const y = (((s.y - t * 16 * s.z) % (H + 100)) + H + 100) % (H + 100) - 50;
       return `<rect x="${f(s.x - s.w / 2)}" y="${f(y)}" width="${f(s.w)}" height="${f(s.w * 0.36)}" rx="10" fill="#fff" opacity="${f(0.01 + 0.013 * s.z)}"/>`;
@@ -104,7 +125,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const s = stations[i];
     const age = t - land[i];
     const whole = s.kind !== "beat";
-    const top = whole ? 270 : TITLE_Y;
+    const place = whole ? openOn(i) : design.titles;
+    // Posters and left-hand titles line up on the left edge.
+    const flush = place === "poster" || place === "left";
+    const rowLeft = new Map<number, number>();
+    if (flush) for (const w of head.words) rowLeft.set(w.y, Math.min(rowLeft.get(w.y) ?? Infinity, w.x));
+    const X = (w: Block["words"][number]) => (flush ? 90 + w.x - rowLeft.get(w.y)! : W / 2 + w.x);
+    const top = place === "poster" ? Math.max(250, 760 - head.height / 2) : place === "banner" ? 1100 : whole ? 270 : TITLE_Y;
+    const photo = !whole && scenes[i].show?.type === "photo" && scenes[i].show?.full;
     const out: string[] = [];
     const show = (k: number) => {
       if (!whole) return easeOut((age - 0.05 - k * 0.07) / 0.35);
@@ -116,21 +144,27 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
       for (const y of new Set(head.words.map((w) => w.y))) {
         const run = head.words.map((w, k) => ({ w, k })).filter(({ w, k }) => w.y === y && strong.has(k));
         if (!run.length) continue;
-        const x0 = run[0].w.x - 20, x1 = run.at(-1)!.w.x + run.at(-1)!.w.w + 24;
+        const x0 = X(run[0].w) - 20, x1 = X(run.at(-1)!.w) + run.at(-1)!.w.w + 24;
         const u = easeOut((t - cues[run[0].k] + 0.05) / 0.3);
-        if (u > 0) out.push(`<rect x="${f(W / 2 + x0)}" y="${f(top + y - head.size * 0.86)}" width="${f((x1 - x0) * u)}" height="${f(head.size * 1.16)}" rx="16" fill="${accent.main}"/>`);
+        if (u > 0) out.push(`<rect x="${f(x0)}" y="${f(top + y - head.size * 0.86)}" width="${f((x1 - x0) * u)}" height="${f(head.size * 1.16)}" rx="16" fill="${accent.main}"/>`);
       }
     }
+    if (!whole && place === "tag" && !photo) {
+      const w = Math.max(...head.words.map((z) => z.x + z.w)) * 2 + 76, u = easeOut(age / 0.35);
+      out.push(`<rect x="${f(W / 2 - (w * u) / 2)}" y="${f(top - 22)}" width="${f(w * u)}" height="${f(head.height + 40)}" rx="28" fill="${th.ink}"/>`);
+    }
+    if (!whole && place === "left") out.push(`<rect x="56" y="${f(top)}" width="10" height="${f(head.height * easeOut(age / 0.4))}" rx="5" fill="${accent.main}"/>`);
     head.words.forEach((w, k) => {
       const a = show(k);
-      const fill = !whole && !strong.has(k) && strong.size ? th.dim : th.ink;
-      out.push(glyph(w.glyphs.d, W / 2 + w.x, top + w.y + (whole && s.kind === "hook" ? 0 : (1 - Math.min(1, a / 0.4)) * 26), head.size, fill, a));
+      const tag = !whole && place === "tag" && !photo;
+      const fill = photo ? "#fff" : tag ? th.card : whole && strong.has(k) ? "#fff" : !whole && !strong.has(k) && strong.size ? (design.palette === "first" ? th.dim : th.ink) : !whole && strong.size && design.palette !== "first" ? accent.main : th.ink;
+      out.push(glyph(w.glyphs.d, X(w), top + w.y + (whole && s.kind === "hook" ? 0 : (1 - Math.min(1, a / 0.4)) * 26), head.size, fill, a));
     });
     if (s.kind === "end" && handle) {
       const a = easeOut((age - 0.6) / 0.5);
       const w = handle.width * 0.46 + 76;
-      const y = STAGE_Y + 350 + 340;
-      out.push(`<g opacity="${f(a)}"><rect x="${f(W / 2 - w / 2)}" y="${f(y - 46)}" width="${f(w)}" height="82" rx="41" fill="#fff" fill-opacity="0.1" stroke="#fff" stroke-opacity="0.25" stroke-width="2"/>${glyph(handle.d, W / 2 - (handle.width * 46) / 200, y + 11, 46, "#fff")}</g>`);
+      const y = place === "banner" ? 1620 : 1555, x = place === "poster" ? 90 + w / 2 : W / 2;
+      out.push(`<g opacity="${f(a)}"><rect x="${f(x - w / 2)}" y="${f(y - 46)}" width="${f(w)}" height="82" rx="41" fill="${th.ink}" fill-opacity="0.1" stroke="${th.ink}" stroke-opacity="0.25" stroke-width="2"/>${glyph(handle.d, x - (handle.width * 46) / 200, y + 11, 46, th.ink)}</g>`);
     }
     return out.join("");
   }
@@ -139,7 +173,10 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   function captions(i: number, t: number) {
     const all = scenes[i].captions;
     if (!all.length) return "";
-    const th = themes[i];
+    // Over a coloured full-frame picture the words take the colour that reads on it.
+    const onColour = scenes[i].show?.type === "giant" ? "#fff" : null;
+    const th = onColour ? { ...themes[i], ink: "#ffffff", dim: "#ffffff99" } : themes[i];
+    const style = design.captions === "marker" && onColour ? "plain" : design.captions;
     const from = (c: number) => (c ? all[c].cues[0] - 0.06 : land[i]);
     let c = all.length - 1;
     while (c > 0 && t < from(c)) c--;
@@ -151,13 +188,25 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const out: string[] = [];
     let lit = k;
     const over = t > stations[i].say.end + 0.12;
+    if (style === "pill") {
+      const w = Math.max(...text.words.map((z) => z.x + z.w)) * 2 + 80;
+      out.push(`<rect x="${f(W / 2 - w / 2)}" y="${f(base - text.size * 1.08)}" width="${f(w)}" height="${f(text.size * 1.6)}" rx="${f(text.size * 0.4)}" fill="#0e0e11" opacity="${f(0.92 * enter)}"/>`);
+    }
+    if (style === "pill" || style === "plain") {
+      const on = style === "pill" ? "#ffd84d" : onColour ? "#17171b" : accent.main;
+      const ink = style === "pill" ? "#ffffff" : th.ink;
+      text.words.forEach((w, n) => out.push(glyph(w.glyphs.d, W / 2 + w.x, base - (n === k && !over ? 6 * (1 - clamp((t - cues[n]) / 0.25)) : 0), text.size, n === k && !over ? on : ink, enter * (n <= k || over ? 1 : 0.45))));
+      return out.join("");
+    }
     if (k >= 0 && !over) {
       const box = (w: Block["words"][number]) => [w.x - 16, w.w + 32];
       const [x1, w1] = box(text.words[k]);
       const [x0, w0] = k ? box(text.words[k - 1]) : [x1 + w1 * 0.2, w1 * 0.6];
       const u = easeOut((t - cues[k]) / 0.13);
       if (u < 0.6) lit = k - 1; // the word turns white once the marker is under it
-      out.push(`<rect x="${f(W / 2 + x0 + (x1 - x0) * u)}" y="${f(base - text.size * 0.92)}" width="${f(w0 + (w1 - w0) * u)}" height="${f(text.size * 1.3)}" rx="16" fill="${accent.main}"/>`);
+      const under = style === "underline";
+      if (under) lit = -1;
+      out.push(`<rect x="${f(W / 2 + x0 + (x1 - x0) * u)}" y="${f(under ? base + text.size * 0.24 : base - text.size * 0.92)}" width="${f(w0 + (w1 - w0) * u)}" height="${f(under ? 14 : text.size * 1.3)}" rx="${under ? 7 : 16}" fill="${onColour ?? accent.main}"/>`);
     }
     text.words.forEach((w, n) => out.push(glyph(w.glyphs.d, W / 2 + w.x, base, text.size, n === lit && !over ? accent.text : n <= k || over ? th.ink : th.dim, enter)));
     return out.join("");
@@ -187,28 +236,38 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
   const spots = stations.map((s, i) => {
     const show = scenes[i].show;
     const p = show ? perch(show) : { x: 0, y: 210, look: 0 };
-    return { p: [W / 2 + p.x * SHOW_SCALE, STAGE_Y + (s.kind === "beat" ? 0 : 350) + p.y * SHOW_SCALE, 0] as Vec3, look: p.look, scale: skit && s.kind === "end" ? 2.6 : show && show.type !== "icon" && show.type !== "cards" && show.type !== "versus" ? 1.12 : 1.4 };
-  });
-  function host(i: number, t: number) {
-    const next = i < last && !(skit && stations[i + 1].kind === "beat") ? (t - (land[i + 1] - HOP)) / HOP : 0;
-    const a = spots[i];
-    const mood = spec.scenes[i - 1]?.show?.tone ?? "neutral";
-    const pose: Pose = { x: a.p[0], y: a.p[1], scale: a.scale, t, who: hostLook, talk: levelAt(i, t), mood, look: a.look, ...(skit && stations[i].kind === "end" ? { who: cast[speaker[i]].look } : {}) };
-    if (next > 0) {
-      const b = spots[i + 1];
-      const u = easeInOut(next);
-      const p = flight(u, a.p, b.p, { height: 210, side: 0 });
-      Object.assign(pose, { x: p[0], y: p[1], scale: a.scale + (b.scale - a.scale) * u, air: Math.sin(Math.PI * u), tilt: Math.sin(Math.PI * u) * Math.sign(b.p[0] - a.p[0] || 1) * 14, talk: 0 });
-    } else {
-      // A squash on landing, and a small bounce whenever it stresses a word.
-      const since = t - land[i];
-      if (i && since < 0.35) pose.scale *= 1 - 0.1 * Math.exp(-since * 12) * Math.cos(since * 30);
-      pose.y -= Math.max(0, pose.talk - 0.6) * 16;
-      const react = t - pays[i];
-      if (react > 0 && react < 0.4) pose.y -= Math.sin((react / 0.4) * Math.PI) * 26;
-      pose.react = react;
+    if (s.kind !== "beat" && !(skit && i === last && staging !== "text")) {
+      const on = openOn(i);
+      if (on === "poster") return { p: [850, 1440, 0] as Vec3, look: -1, r: 165 };
+      if (on === "banner") return { p: [W / 2, 680, 0] as Vec3, look: 0, r: 330 };
+      return { p: [W / 2, 1130, 0] as Vec3, look: 0, r: 310 };
     }
-    return mascot(pose);
+    if (skit) return { p: [W / 2, 1130, 0] as Vec3, look: 0, r: 310 };
+    return { p: [W / 2 + p.x * SHOW_SCALE, STAGE_Y + Math.min(350, p.y) * SHOW_SCALE, 0] as Vec3, look: p.look, r: 118 };
+  });
+  /** Nobody stands in front of a picture that fills the frame. */
+  const present = (i: number) => (skit && i === last ? staging !== "text" && looks[speaker[i]] !== null : (presenter !== null && (!skit || i === 0)) && !scenes[i].show?.full && !ALONE.includes(scenes[i].show?.type ?? ""));
+  function host(i: number, t: number) {
+    if (!present(i)) return "";
+    const next = i < last && present(i + 1) && !(skit && stations[i + 1].kind === "beat") ? (t - (land[i + 1] - HOP)) / HOP : 0;
+    const a = spots[i], b = spots[i + 1];
+    const u = next > 0 ? easeInOut(next) : 0;
+    const who = skit && i === last ? looks[speaker[i]]! : presenter!;
+    const since = t - land[i];
+    // The frame glides to its next place; it grows in when nobody was there before.
+    const grown = i && !present(i - 1) ? Math.max(0.01, easeOut(since / 0.4)) : 1;
+    const x = u ? a.p[0] + (b.p[0] - a.p[0]) * u : a.p[0], y = u ? a.p[1] + (b.p[1] - a.p[1]) * u : a.p[1];
+    return framed(who, x, y, (u ? a.r + (b.r - a.r) * u : a.r) * grown, { t, talk: next > 0 ? 0 : levelAt(i, t), mood: spec.scenes[i - 1]?.show?.tone ?? "neutral", look: a.look, gesture: gestureAt(i, t) }, themes[i]);
+  }
+  /** A hand comes up as the point is made, and goes down again. */
+  const gestureAt = (i: number, t: number) => easeInOut((t - pays[i] + 0.35) / 0.35) * (1 - easeInOut((t - stations[i].say.end + 0.1) / 0.35));
+  /** Someone in a round frame, their head just breaking its top edge. */
+  function framed(who: Person | null, x: number, y: number, r: number, pose: Omit<Pose, "x" | "y" | "scale">, th: Theme, fill = accent.main, sign = ICONS.robot) {
+    const id = `r${Math.round(x)}-${Math.round(y)}`;
+    const small = r < 200;
+    const disc = `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="${fill}"/><circle cx="${f(x)}" cy="${f(y)}" r="${f(r)}" fill="#fff" opacity="0.14"/>`;
+    if (!who) return `${disc}${icon(sign, x, y, r * 1.1, "#fff")}<circle cx="${f(x)}" cy="${f(y)}" r="${f(r * (1.08 + pose.talk * 0.12))}" fill="none" stroke="${fill}" stroke-width="${f(r * 0.04)}" opacity="0.6"/>`;
+    return `${small ? `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r + 9)}" fill="${th.card}"/>` : `<circle cx="${f(x)}" cy="${f(y)}" r="${f(r + 26)}" fill="none" stroke="${fill}" stroke-width="5" opacity="0.35"/>`}${disc}<clipPath id="${id}"><path d="M${f(x - r)} ${f(y - r * 1.4)}H${f(x + r)}V${f(y)}A${f(r)} ${f(r)} 0 0 1 ${f(x - r)} ${f(y)}Z"/></clipPath><g clip-path="url(#${id})">${portrait(who, { ...pose, x, y: y + r * 1.06, scale: r / 162 })}</g>`;
   }
 
   /** A skit's two characters. Whoever talks steps up, with what they're talking about above them. */
@@ -216,33 +275,89 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const s = stations[i];
     const since = t - land[i];
     const out: string[] = [];
-    for (const [who, person] of cast.entries()) {
+    for (const who of cast.keys()) {
       const active = speaker[i] === who;
       const was = i > 1 && speaker[i - 1] === who;
       const u = easeInOut(since / 0.3);
       const on = active ? (was ? 1 : u) : was ? 1 - u : 0;
       const dir = who ? -1 : 1;
-      const x = W / 2 - dir * 245 + dir * on * 24;
+      const x = W / 2 - dir * 250 + dir * on * 14;
       const enter = i === 1 ? pop(since - who * 0.12) : 1;
       const talk = active ? levelAt(i, t) : 0;
-      out.push(`<ellipse cx="${f(x)}" cy="1254" rx="${f(120 + on * 20)}" ry="16" fill="#000" opacity="0.1"/>`);
-      if (enter > 0) out.push(mascot({ x, y: 1250 - Math.max(0, talk - 0.5) * 24, scale: (2.15 + on * 0.45) * enter, t: t + who * 0.7, talk, mood: active ? "neutral" : talkedAt(i), look: dir, who: person.look, tilt: active ? Math.sin(t * 6) * talk * 4 : 0 }));
+      if (enter > 0) out.push(`<g opacity="${f(0.85 + 0.15 * on)}">${framed(looks[who], x, 1040, (205 + on * 32) * enter, { t: t + who * 0.7, talk, mood: active ? "neutral" : talkedAt(i), look: dir * 0.9, gesture: active ? gestureAt(i, t) : 0 }, themes[i], who ? LIGHT.ink : accent.main, iconOf(who))}</g>`);
       const label = scenes[speaker.indexOf(who, 1)].label;
       if (label) {
         const w = label.width * 0.4 + 60;
-        out.push(`<g opacity="${f(clamp(enter) * (0.5 + 0.5 * on))}"><rect x="${f(x - w / 2)}" y="1276" width="${f(w)}" height="64" rx="32" fill="${on > 0.5 ? PAPER.ink : "#cfcdc4"}"/>${glyph(label.d, x - (label.width * 40) / 200, 1322, 40, "#fff")}</g>`);
+        out.push(`<g opacity="${f(clamp(enter) * (0.5 + 0.5 * on))}"><rect x="${f(x - w / 2)}" y="1290" width="${f(w)}" height="64" rx="32" fill="${LIGHT.ink}" opacity="${on > 0.5 ? 1 : 0.35}"/>${glyph(label.d, x - (label.width * 40) / 200, 1336, 40, "#fff")}</g>`);
       }
       if (active) {
         const p = pop(since - 0.05);
-        const cx = x + dir * 70, cy = 555 + Math.sin(t * 1.7) * 8;
+        const cx = W / 2, cy = 520 + Math.sin(t * 1.7) * 6;
         if (p > 0) {
-          for (const [k, r] of [16, 26].entries()) out.push(`<circle cx="${f(x + dir * (104 - k * 10))}" cy="${f(806 - k * 44)}" r="${f(r * Math.min(1, p))}" fill="#fff" stroke="#000" stroke-opacity="0.07" stroke-width="2"/>`);
-          out.push(`<g transform="translate(${f(cx)} ${f(cy)}) rotate(${f(dir * -3)}) scale(${f(p)})">${card(PAPER, -165, -155, 330, 310, 64)}${badge(ICONS[s.icon] ?? ICONS.sparkle, 0, 0, 200, who ? PAPER.ink : accent.main)}</g>`);
+          out.push(`<g transform="translate(${f(cx)} ${f(cy)}) rotate(${f(dir * -3)}) scale(${f(p)})">${card(LIGHT, -165, -155, 330, 310, 64)}${badge(ICONS[s.icon] ?? ICONS.sparkle, 0, 0, 200, who ? LIGHT.ink : accent.main)}</g>`);
         }
       }
     }
     return out.join("");
   }
+  /** What stands in for someone who isn't a person. */
+  const iconOf = (who: number) => ICONS[({ robot: "robot", phone: "phone", laptop: "laptop", coin: "bank", cloud: "cloud", globe: "globe" } as Record<string, string>)[cast[who].look] ?? "chat-circle-dots"] ?? ICONS.sparkle;
+  const nameTag = (who: number, x: number, y: number, fill: string, ink: string, opacity = 1) => {
+    const label = scenes[speaker.indexOf(who, 1)]?.label;
+    if (!label) return "";
+    const w = label.width * 0.46 + 64;
+    return `<g opacity="${f(opacity)}"><rect x="${f(x - w / 2)}" y="${f(y - 38)}" width="${f(w)}" height="74" rx="37" fill="${fill}"/>${glyph(label.d, x - (label.width * 46) / 200, y + 16, 46, ink)}</g>`;
+  };
+  /** Cut to whoever is talking, close up, like a film. */
+  function closeUp(i: number, t: number) {
+    const who = speaker[i], since = t - land[i], th = themes[i], dir = who ? -1 : 1;
+    const talk = levelAt(i, t), u = easeOut(since / 0.35), x = W / 2 - dir * 70 + dir * (1 - u) * -160;
+    const tile = pop(since - 0.12);
+    const body = looks[who], pose = { t: t + who, talk, mood: spec.scenes[i - 1].show?.tone ?? "neutral", look: dir * 0.8, gesture: gestureAt(i, t) };
+    // A panel of colour behind them, open at the bottom where the captions are.
+    const push = 1 + 0.02 * Math.min(4, since);
+    return `<rect x="70" y="250" width="940" height="1100" rx="56" fill="${accent.main}" opacity="${th === DARK ? 0.55 : 0.9}"/><clipPath id="close"><path d="M0 0H1010V1294a56 56 0 0 1 -56 56H126a56 56 0 0 1 -56 -56V0Z"/></clipPath><g clip-path="url(#close)">${body ? portrait(body, { ...pose, x, y: 1375, scale: 3 * push }) : icon(iconOf(who), W / 2, 850, 560, "#fff")}</g>${tile > 0 ? `<g transform="translate(${f(W / 2 + dir * 340)} 400) scale(${f(tile)})">${badge(ICONS[stations[i].icon] ?? ICONS.sparkle, 0, 0, 150, "#fff", "#17171b")}</g>` : ""}${nameTag(who, W / 2 - dir * 300, 330, "#ffffff", "#17171b", u)}`;
+  }
+  /** Two people on the phone, each on their own side of the screen. */
+  function call(i: number, t: number) {
+    const since = t - land[i], out: string[] = [];
+    const side = (k: number) => (k > 0 && stations[k]?.kind === "beat" ? (speaker[k] ? -1 : 1) : 0);
+    // The line between them leans over to give whoever is talking more room.
+    const mid = W / 2 + 90 * (side(i - 1) + (side(i) - side(i - 1)) * easeInOut(since / 0.35));
+    out.push(`<path d="M0 0H${f(mid + 60)}L${f(mid - 60)} 1340H0Z" fill="${accent.main}"/><path d="M${f(mid + 60)} 0H${W}V1340H${f(mid - 60)}Z" fill="${DARK.card}"/>`);
+    for (const who of looks.keys()) {
+      const active = speaker[i] === who, talk = active ? levelAt(i, t) : 0;
+      const x = who ? (mid + W) / 2 : mid / 2;
+      const body = looks[who], half = who ? `M${f(mid + 60)} 0H${W}V1340H${f(mid - 60)}Z` : `M0 0H${f(mid + 60)}L${f(mid - 60)} 1340H0Z`;
+      out.push(`<clipPath id="half${who}"><path d="${half}"/></clipPath><g clip-path="url(#half${who})">${body ? portrait(body, { x: x + (who ? 8 : -8), y: 1350, scale: active ? 2.15 : 1.95, t: t + who * 0.7, talk, mood: active ? "neutral" : talkedAt(i), look: who ? -0.6 : 0.6, gesture: 0 }) : icon(iconOf(who), x, 980, 300, "#fff")}</g>${active ? "" : `<path d="${half}" fill="#000" opacity="0.38"/>`}`, nameTag(who, x, 330, "#ffffff", "#17171b", active ? 1 : 0.6));
+      if (active) for (let k = 0; k < 5; k++) { const h = 14 + 70 * talk * Math.abs(Math.sin(t * 13 + k * 1.3)); out.push(`<rect x="${f(x - 58 + k * 26)}" y="${f(500 - h / 2)}" width="14" height="${f(h)}" rx="7" fill="#fff"/>`); }
+    }
+    const tile = pop(since - 0.1);
+    if (tile > 0) out.push(`<g transform="translate(${f(mid + 22)} 440) scale(${f(tile)})">${badge(ICONS[stations[i].icon] ?? ICONS.phone, 0, 0, 150, "#fff", "#17171b")}</g>`);
+    return out.join("");
+  }
+  /** The whole scene as a chat on a phone: bubbles stack up as they're said. */
+  function thread(i: number, t: number) {
+    const th = themes[i], since = t - land[i], out: string[] = [];
+    const height = (k: number) => scenes[k].said!.height + 70 + (k > 1 && speaker[k] === speaker[k - 1] ? 22 : 92);
+    // Fills from the top like a new chat, and scrolls once it reaches the bottom.
+    const filled = (n: number) => { let sum = 440; for (let k = 1; k <= n; k++) sum += height(k); return Math.min(1560, sum); };
+    let sum = 440; for (let k = 1; k <= i; k++) sum += height(k);
+    let y = filled(i) + (1 - easeOut(since / 0.3)) * Math.max(0, sum - 1560 > height(i) ? height(i) : sum - 1560);
+    for (let k = i; k >= 1 && y > 420; k--) {
+      const b = scenes[k].said!, me = speaker[k] === 1, h = b.height + 70;
+      const w = Math.max(...b.words.map((z) => z.x + z.w)) * 2 + 90;
+      const x = me ? W - 80 - w / 2 : 80 + w / 2, u = k === i ? pop(since) : 1;
+      if (u > 0) out.push(`<g opacity="${f(clamp((y - h - 380) / 80))}" transform="translate(${f(x)} ${f(y - h / 2)}) scale(${f(Math.max(0.01, u))})"><rect x="${f(-w / 2)}" y="${f(-h / 2)}" width="${f(w)}" height="${f(h)}" rx="44" fill="${me ? accent.main : th.card}"/>${b.words.map((z, n) => glyph(z.glyphs.d, z.x, -b.height / 2 + z.y, b.size, me ? "#fff" : th.ink, k < i || t >= scenes[k].cues[n] - 0.05 ? 1 : 0.35)).join("")}</g>`);
+      y -= height(k);
+    }
+    const other = scenes[speaker.indexOf(0, 1)]?.label;
+    out.push(`<rect x="0" y="0" width="${W}" height="390" fill="${th.card}"/><path d="M0 390H${W}" stroke="${th.ink}" stroke-opacity="0.12" stroke-width="3"/>`, framed(looks[0], 150, 296, 66, { t, talk: speaker[i] === 0 ? levelAt(i, t) : 0, mood: "neutral" }, th, accent.main, iconOf(0)));
+    if (other) out.push(glyph(other.d, 246, 284, 60, th.ink));
+    for (let k = 0; k < 3; k++) out.push(`<circle cx="${254 + k * 26}" cy="${f(332 - 7 * Math.max(0, Math.sin(t * 8 - k)))}" r="8" fill="${accent.main}"/>`);
+    return out.join("");
+  }
+
   /** The listener looks worried once the other one has got going. */
   const talkedAt = (i: number): Pose["mood"] => (i % 2 ? "neutral" : "bad");
 
@@ -256,7 +371,14 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     const gone = i === last || talkOn ? 0 : clamp((t - land[i + 1] + LEAVE) / LEAVE) ** 2;
     const fade = `opacity="${f(1 - gone)}"`;
     const out = [backdrop(themes[i], t)];
-    if (skit && s.kind === "beat") {
+    // Every reel has its own way of cutting: the new scene lifts, slides, pushes up or closes in.
+    const inn = i && !(skit && s.kind === "beat" && stations[i - 1].kind === "beat") ? 1 - easeOut(age / 0.38) : 0;
+    const enter = inn < 0.002 || !design.cuts || design.cuts === "lift" ? "" : design.cuts === "slide" ? `transform="translate(${f(inn * 420)} 0)"` : design.cuts === "push" ? `transform="translate(0 ${f(inn * 340)})"` : `transform="translate(${f(-W * 0.09 * inn)} ${f(-H * 0.09 * inn)}) scale(${f(1 + 0.18 * inn)})"`;
+    if (staging && staging !== "duo" && s.kind === "beat") {
+      // A light leading in on the one who isn't talking would only confuse: these are plain cuts.
+      const cut = i < last && stations[i + 1].kind !== "beat" ? fade : "";
+      out.push(`<g ${cut}>${staging === "close" ? closeUp(i, t) + captions(i, t) : staging === "call" ? call(i, t) + captions(i, t) : thread(i, t)}</g>`);
+    } else if (skit && s.kind === "beat") {
       // The camera swings gently to whoever is talking, and closer on the last line before the twist.
       const side = (k: number) => (stations[k]?.kind === "beat" ? (speaker[k] ? 1 : -1) : 0);
       const u = easeInOut(age / 0.45);
@@ -269,26 +391,33 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
       const { show } = scenes[i];
       const y = STAGE_Y + (s.kind === "beat" ? 0 : 350) + Math.sin(t * 1.4) * 5 - gone * 70;
       const cam = camera(i, t);
-      out.push(`<g ${fade}>${headline(i, t)}`);
-      if (show) out.push(`<g transform="${cam}">`,`<g transform="translate(${W / 2} ${f(y)}) scale(${f(SHOW_SCALE * (1 - gone * 0.08))})">${drawShow(show, { age: i ? age : age + 1, hold: s.say.end - land[i], th: themes[i], accent })}</g></g>`);
-      out.push(captions(i, t), "</g>", `<g transform="${cam}">${host(i, t)}</g>`);
+      const whole = s.kind !== "beat" && !(skit && i === last && staging !== "text") ? openOn(i) : "";
+      out.push(`<g ${fade}><g ${enter}>`);
+      if (show?.full) out.push(drawShow(show, { age, hold: s.say.end - land[i], th: themes[i], accent, bg: themes[i] === LIGHT ? palette.light : palette.dark }));
+      // A picture that fills the frame says it all: only a photo or an amount still gets its headline.
+      if (!show?.full || show.type === "photo" || show.type === "number") out.push(headline(i, t));
+      // Banners show the thing itself, big, when nobody presents.
+      if (whole === "banner" && !present(i) && show) out.push(`<g transform="translate(${W / 2} ${f(690 + Math.sin(t * 1.6) * 10)}) rotate(${f(Math.sin(t * 0.9) * 2)}) scale(${f(i ? pop(age) || 0.01 : 1)})">${badge(show.icon, 0, 0, 560, accent.main)}</g>`);
+      else if (whole === "poster" && !present(i) && show) out.push(`<g opacity="0.9" transform="translate(850 1440) rotate(-8) scale(${f(i ? pop(age - 0.1) || 0.01 : 1)})">${badge(show.icon, 0, 0, 300, accent.main)}</g>`);
+      if (show && !show.full && whole !== "banner" && whole !== "poster" && !(whole && present(i))) out.push(`<g transform="${cam}">`,`<g transform="translate(${W / 2} ${f(y)}) scale(${f(SHOW_SCALE * (whole ? 0.76 : 1) * (1 - gone * 0.08))})">${drawShow(show, { age: i ? age : age + 1, hold: s.say.end - land[i], th: themes[i], accent, bg: themes[i] === LIGHT ? palette.light : palette.dark })}</g></g>`);
+      out.push("</g>", captions(i, t), "</g>", `<g transform="${cam}">${host(i, t)}</g>`);
     }
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">${out.join("")}</svg>`;
   };
 
   const rgb = (hex: string) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
-  const glow = rgb(accent.glow);
+  const glow = rgb(accent.glow), light = rgb(palette.light), dark = rgb(palette.dark);
   const paint = (th: Theme, x: number, y: number, t: number): number[] => {
-    if (th === PAPER) {
+    if (th === LIGHT) {
       // Paper under a lamp: brighter at the top, a touch darker at the edges.
       const d = Math.hypot((x - W / 2) / 900, (y - 60) / 900);
       const edge = Math.max(0, Math.hypot((x - W / 2) / W, (y - H / 2) / H) - 0.45) * 26;
       const k = Math.max(0, 1 - d) * 16;
-      return [236 + k - edge, 235 + k - edge, 229 + k * 1.3 - edge];
+      return light.map((c, n) => Math.min(255, Math.max(0, c + k * (n === 2 ? 1.3 : 1) - edge)));
     }
     const d = Math.hypot((x - W / 2) / (640 + 30 * Math.sin(t)), (y - 1020) / 520);
     const k = Math.max(0, 1 - d) ** 1.6 * 0.75;
-    return [11, 11, 13].map((c, n) => c + (glow[n] - c) * k);
+    return dark.map((c, n) => c + (glow[n] - c) * k);
   };
   const glowAt = (frame: number) => {
     const t = frame / FPS;
@@ -327,7 +456,7 @@ export async function buildScene(spec: ReelSpec, opts: { seed: number; handle?: 
     });
     if (show.tone !== "neutral") cues.push({ at: pays[i] + 0.1, sound: show.tone });
   });
-  return { stations, seconds, frames: Math.round(seconds * FPS), cues, svgAt, glowAt };
+  return { stations, seconds, cover: Math.max(0.8, stations[0].say.end - 0.05), frames: Math.round(seconds * FPS), cues, svgAt, glowAt };
 }
 
 const RESVG = { font: { loadSystemFonts: false } } as const;
@@ -349,7 +478,7 @@ export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: 
     const mp4 = path.join(dir, "v.mp4");
     const png = path.join(dir, "p.png");
     await writeFile(glow, Buffer.concat(Array.from({ length: scene.frames }, (_, f) => scene.glowAt(f))));
-    await writeFile(music, soundtrack(scene.stations, scene.seconds, opts.seed, scene.cues));
+    await writeFile(music, soundtrack(scene.stations, scene.seconds, opts.seed, scene.cues, trackOf(spec.design?.track)));
     if (opts.voice) await writeFile(speech, voiceTrack(scene.stations, scene.seconds, opts.voice));
     const ff = spawn(bin, [
       "-y", "-loglevel", "error",
@@ -380,7 +509,7 @@ export async function renderReel(spec: ReelSpec, opts: { seed: number; handle?: 
     }
     ff.stdin.end();
     await done;
-    await promisify(execFile)(bin, ["-y", "-loglevel", "error", "-ss", "0.8", "-i", mp4, "-frames:v", "1", png]);
+    await promisify(execFile)(bin, ["-y", "-loglevel", "error", "-ss", scene.cover.toFixed(2), "-i", mp4, "-frames:v", "1", png]);
     return { mp4: new Uint8Array(await readFile(mp4)), poster: new Uint8Array(await readFile(png)), seconds: scene.seconds };
   } finally {
     await rm(dir, { recursive: true, force: true });

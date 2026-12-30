@@ -1,4 +1,4 @@
-import type { ReelShow } from "../db/schema";
+import type { ClassicPicture, ReelShow } from "../db/schema";
 import { ICONS } from "./icons";
 import { badge, BAD, card, clamp, easeInOut, easeOut, f, glyph, GOOD, icon, INK, PAPER, pop, type Accent, type Theme } from "./look";
 import { pickIcon, type Stat } from "./script";
@@ -7,7 +7,9 @@ import { layout, outline, type Block, type Face, type Glyphs } from "./type";
 // The pictures that act a line out. Each is drawn from its own clock, centred on (0,0), about 900 wide.
 
 type Line = { words: { g: Glyphs; x: number }[]; size: number; width: number };
-type Kind = Exclude<ReelShow["type"], "photo"> | "number";
+type Kind = Exclude<ReelShow["type"], "photo" | ClassicPicture> | "number";
+const KINDS: readonly string[] = ["source", "cards", "flow", "chat", "terminal", "alerts", "versus", "chart-up", "chart-down"] satisfies Kind[];
+
 export type PreparedShow = {
   type: Kind; tone: ReelShow["tone"]; icon: string; icons: string[]; lines: Line[]; blocks: Block[]; small: Line[];
   stat?: Stat & { digits: Record<string, Glyphs>; unit: Glyphs | null };
@@ -27,7 +29,7 @@ const put = (l: Line, x: number, y: number, fill: string, opacity = 1) => l.word
 const putBlock = (b: Block, x: number, y: number, fill: string, opacity = 1) => b.words.map((w) => glyph(w.glyphs.d, x + w.x, y + w.y, b.size, fill, opacity)).join("");
 
 export async function prepareShow(show: ReelShow | undefined, iconName: string, stat: Stat | null): Promise<PreparedShow> {
-  const type: Kind = !show || show.type === "icon" || show.type === "photo" ? (stat ? "number" : "icon") : show.type;
+  const type: Kind = show && KINDS.includes(show.type) ? (show.type as Kind) : stat ? "number" : "icon"; // pictures of the classic look aren't drawn here
   const items = show?.items ?? [];
   const n = items.length;
   const widths: Partial<Record<Kind, [number, number, Face?]>> = { terminal: [720, 46, "mono"], alerts: [600, 52], "chart-up": [700, 54], "chart-down": [700, 54] };

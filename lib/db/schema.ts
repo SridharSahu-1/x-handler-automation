@@ -46,7 +46,16 @@ export type Variant = {
 /** Who speaks a line of a reel. Two voices per reel: that's what one free voice request can hold. */
 export type ReelVoice = "female" | "male";
 /** What a scene shows while its line is spoken. `items` are the few words that appear inside it. */
-export type ReelShow = { type: "icon" | "source" | "photo" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down"; items: string[]; tone: "good" | "bad" | "neutral"; /** photo (classic look only): who took it and where it came from, once one is found. */ photo?: { credit: string; page: string } };
+export type ReelShow = { type: "icon" | "source" | "photo" | "cards" | "flow" | "chat" | "terminal" | "alerts" | "versus" | "chart-up" | "chart-down" | ClassicPicture; items: string[]; tone: "good" | "bad" | "neutral"; /** photo (classic look only): who took it and where it came from, once one is found. */ photo?: { credit: string; page: string } };
+/** Pictures only the classic look can draw (lib/video/classic/shows.ts). */
+export type ClassicPicture = "giant" | "map" | "timeline" | "split" | "screen" | "quote" | "bars" | "checklist";
+/** Someone in a classic reel, drawn from this description. */
+export type ReelPerson = { label: string; voice: ReelVoice; age: "child" | "young" | "adult" | "elder"; hair: "short" | "spiky" | "curly" | "bald" | "parted" | "long" | "bun" | "ponytail"; wears: "tshirt" | "shirt" | "kurta" | "saree" | "suit" | "uniform" | "hoodie"; extra: "none" | "glasses" | "sunglasses" | "moustache" | "beard" | "cap" | "helmet" | "turban" | "headphones" | "bindi" };
+/** How one classic reel looks and sounds. Decided once, so drawing it again gives the same reel. */
+export type ReelDesign = {
+  palette: string; backdrop: string; captions: string; titles: string; opening: string; ending: string; staging: string; numbers: string; photos: string; /** How one scene gives way to the next. */ cuts?: string; track: string;
+  voices: Record<ReelVoice, string>;
+};
 /** What a story's character does while a line is said. */
 export type ReelAct = "show-phone" | "accuse" | "shrug" | "plead" | "shock" | "knock";
 /** A short vertical video. skit: characters talking · explainer: a story in a few points · story: one part of a longer one, in AI shots. */
@@ -60,6 +69,12 @@ export type ReelSpec = {
   endShot?: string;
   hookAct?: ReelAct;
   endAct?: ReelAct;
+  /** Classic look: how the story is told (lib/video/classic/shapes.ts), how it feels, who presents it, and who is in it. */
+  shape?: string;
+  feel?: string;
+  presenter?: "person" | "thing" | "none";
+  people?: ReelPerson[];
+  design?: ReelDesign;
   hook: string;
   /** Icon names come from lib/video/icons.ts. */
   hookIcon: string;

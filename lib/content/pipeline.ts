@@ -11,6 +11,7 @@ import { buildSourcePack } from "./research";
 import { writerContext } from "./voice";
 import { writeVariants, rewriteVariant } from "./draft";
 import { runGates, sourcesToText } from "./gates";
+import { madeUpQuotes, MEMORY, memoryNote, openShapes, scriptProblems, twinOf } from "../video/classic/shapes";
 import { maxSimilarity, recentPostEmbeddings } from "./novelty";
 import { renderAsset } from "../assets/render";
 import { storePng, storeFile } from "../assets/store";
@@ -283,11 +284,21 @@ async function storyNote(d: { id: number; brand: Brand; topic: string | null; fo
   return `\n\nTHIS IS PART ${before.length + 1} OF ${PARTS}.${before.length ? ` STORY SO FAR (same two characters with the same labels and voices, carry on from the last line, don't repeat it):\n${before.map((p, i) => `Part ${i + 1}:\n${reelText(p)}`).join("\n\n")}` : ""}`;
 }
 
+/** The account's reels before this one, newest first, whether or not they went out: you saw them all. */
+async function recentReels(d: { id: number; brand: Brand }): Promise<ReelSpec[]> {
+  const rows = await db().select({ variants: schema.drafts.variants, chosen: schema.drafts.chosen }).from(schema.drafts)
+    .where(and(eq(schema.drafts.brand, d.brand), eq(schema.drafts.format, "reel"), lt(schema.drafts.id, d.id), inArray(schema.drafts.status, ["pending", "approved", "posted", "skipped", "expired"])))
+    .orderBy(desc(schema.drafts.id)).limit(MEMORY);
+  return rows.flatMap((r) => { const a = r.variants[r.chosen]?.asset; return a?.kind === "reel" ? [a] : []; });
+}
+const isClassic = (d: { format: string | null; look: Look | null }) => d.format === "reel" && d.look === "classic";
+
 async function draftContext(d: { id: number; brand: Brand; topic: string | null; look: Look | null; sources: SourceRef[]; format: string | null; personal: boolean }) {
   const s = await getSettings();
   const format = (d.format ?? "take") as Format;
   const side = d.brand === MAIN ? null : brandSettings(s, d.brand);
-  return { sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal, d.brand), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + (d.format === "reel" || d.look === "pixel" ? LOOK_NOTES[d.look ?? "sets"] : "") + (side ? `\n\n${brandNote(side, d.brand, isReel(format))}` : ""), acted: d.look === "film" || d.look === "pixel", hinglish: side && side.language !== "mix" ? side.language === "hinglish" : usesHinglish(d.id, format, s.hinglishShare) };
+  const recent = isClassic(d) ? await recentReels(d) : [];
+  return { recent, shapes: isClassic(d) ? openShapes(recent) : undefined, sourcesText: sourcesToText(d.sources), voice: await writerContext(d.personal, d.brand), bannedPhrases: s.bannedPhrases, format, personal: d.personal, now: (await nowNote()) + (await storyNote(d)) + memoryNote(recent) + (d.format === "reel" || d.look === "pixel" ? LOOK_NOTES[d.look ?? "sets"] : "") + (side ? `\n\n${brandNote(side, d.brand, isReel(format))}` : ""), acted: d.look === "film" || d.look === "pixel", hinglish: side && side.language !== "mix" ? side.language === "hinglish" : usesHinglish(d.id, format, s.hinglishShare) };
 }
 
 /** Stage 1: opens the draft and gathers its sources. Returns the draft id. */
@@ -359,16 +370,27 @@ export async function reviewVariant(draftId: number, index: number) {
   // Rewrites are the expensive part on free tiers: at most 2, and none once the step's
   // time budget (Vercel stops a step at 5 min) is mostly used.
   const started = Date.now();
-  let gate = await runGates(v, ctx);
+  const check = async (x: Variant) => {
+    const g = await runGates(x, ctx);
+    if (!isClassic(d) || x.asset?.kind !== "reel") return g;
+    const twin = twinOf(x.asset, ctx.recent);
+    const more = [
+      ...scriptProblems(x.asset),
+      ...madeUpQuotes(x.asset, ctx.sourcesText).map((q) => `the quote "${q}" is not in the sources word for word: copy a real one or show something else`),
+      ...(twin ? [`too close to this account's reel "${twin.hook}": change the way into the story, the people, the pictures and the ending`] : []),
+    ];
+    return more.length ? { ...g, pass: false, problems: [...g.problems, ...more] } : g;
+  };
+  let gate = await check(v);
   for (let attempt = 0; !gate.pass && attempt < 2 && Date.now() - started < 150_000; attempt++) {
     v = await rewriteVariant(v, gate.problems, ctx);
-    gate = await runGates(v, ctx);
+    gate = await check(v);
   }
   if (!gate.pass && gate.problems.every((p) => /^(post \d+: )?too long/.test(p))) {
     const fitted = { ...v, text: fitToLength(v.text), ...(v.thread ? { thread: v.thread.map(fitToLength) } : {}) };
     if (JSON.stringify(fitted) !== JSON.stringify(v)) {
       v = fitted;
-      gate = await runGates(v, ctx);
+      gate = await check(v);
     }
   }
   const novelty = await maxSimilarity(v.text, await recentPostEmbeddings());
@@ -443,6 +465,11 @@ export async function voiceDraft(draftId: number) {
   const d = await loadDraft(draftId);
   const best = [...d.variants].sort((a, b) => rank(b) - rank(a))[0];
   if (best?.asset?.kind !== "reel" || best.voice !== undefined) return;
+  // Colours, layouts, music and voices are settled before the voice is recorded: it is one of them.
+  if (isClassic(d) && !best.asset.design) {
+    const { designFor } = await import("../video/classic/design");
+    best.asset.design = designFor(best.asset, await recentReels(d), d.id);
+  }
   let voice: Variant["voice"] = null;
   try {
     const { speak, packVoice } = await import("../video/voice");

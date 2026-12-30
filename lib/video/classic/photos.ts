@@ -9,7 +9,7 @@ import type { ReelSpec } from "../../db/schema";
 import { llmObject } from "../../llm";
 import { isMock } from "../../llm/mock";
 import { log } from "../../log";
-import { PHOTO_H, PHOTO_W } from "./size";
+import { PHOTO_H, PHOTO_W, TALL_H, TALL_W } from "./size";
 
 /** Real photos by scene index, cropped to the frame they're shown in. */
 export type Photos = Map<number, Uint8Array>;
@@ -19,7 +19,7 @@ export type Photos = Map<number, Uint8Array>;
 const LICENSES = "cc0,pdm,by";
 const HOSTS = /^https:\/\/(?:live\.staticflickr\.com|upload\.wikimedia\.org|cdn\.stocksnap\.io|images\.rawpixel\.com)\//;
 const MAX_BYTES = 8_000_000;
-const MAX_PHOTOS = 2;
+const MAX_PHOTOS = 3;
 
 export type Found = { url: string; thumbnail: string; title?: string | null; creator?: string | null; source: string; license: string; license_version?: string | null; foreign_landing_url: string; width?: number | null; height?: number | null; mature?: boolean };
 
@@ -60,11 +60,11 @@ async function choose(query: string, line: string, thumbs: Uint8Array[]): Promis
 }
 
 // Frames are drawn at two thirds of the layout size; a little extra leaves room for the slow zoom.
-const PIX_W = Math.round((PHOTO_W * 0.75) / 2) * 2;
-const PIX_H = Math.round((PHOTO_H * 0.75) / 2) * 2;
+const pixels = (tall: boolean) => [tall ? TALL_W : PHOTO_W, tall ? TALL_H : PHOTO_H].map((n) => Math.round((n * 0.72) / 2) * 2);
 
 /** Same size and format for every photo, so drawing it 30 times a second stays cheap. */
-export async function crop(jpeg: Uint8Array): Promise<Uint8Array> {
+export async function crop(jpeg: Uint8Array, tall = false): Promise<Uint8Array> {
+  const [PIX_W, PIX_H] = pixels(tall);
   const bin = process.env.FFMPEG_PATH || ffmpegStatic;
   if (!bin) throw new Error("ffmpeg isn't available");
   const dir = await mkdtemp(path.join(tmpdir(), "photo-"));
@@ -91,7 +91,7 @@ export async function findPhotos(spec: ReelSpec): Promise<Photos> {
       const seen = (await Promise.all(found.map(async (r) => ({ r, thumb: await download(r.thumbnail).catch(() => null) })))).filter((x) => x.thumb);
       const pick = seen.length ? seen[await choose(query, scene.text, seen.map((x) => x.thumb!))]?.r : undefined;
       if (!pick) throw new Error(`none of ${seen.length} fits`);
-      photos.set(i, await crop(await download(pick.url)));
+      photos.set(i, await crop(await download(pick.url), spec.design?.photos === "full"));
       used.add(pick.url);
       scene.show = { ...scene.show, photo: { credit: creditFor(pick), page: pick.foreign_landing_url } };
       await log("reel", `photo for "${query}": ${pick.foreign_landing_url}`);

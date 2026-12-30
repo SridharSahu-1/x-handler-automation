@@ -1,4 +1,5 @@
-import { BEAT, type Station } from "./script";
+import type { Station } from "./script";
+import { trackOf, type Track } from "./tracks";
 import type { Voice } from "./voice";
 
 const RATE = 44_100;
@@ -10,7 +11,8 @@ const RATE = 44_100;
  */
 export type Cue = { at: number; sound: "pop" | "ding" | "key" | "swipe" | "good" | "bad" | "hop" | "knock" };
 
-export function soundtrack(stations: Station[], seconds: number, seed: number, cues: Cue[] = []): Uint8Array {
+export function soundtrack(stations: Station[], seconds: number, seed: number, cues: Cue[] = [], track: Track = trackOf(undefined)): Uint8Array {
+  const BEAT = 60 / track.bpm;
   const n = Math.ceil(seconds * RATE);
   const mix = new Float32Array(n);
   let rnd = (seed * 2654435761) >>> 0 || 1;
@@ -42,7 +44,7 @@ export function soundtrack(stations: Station[], seconds: number, seed: number, c
   const pad = (at: number, len: number, hz: number, gain: number) =>
     lay(at, note(`pad ${hz} ${len}`, len, (t) => Math.min(1, t / 0.5) * Math.min(1, (len - t) / 0.5) * (Math.sin(TAU * hz * t) + Math.sin(TAU * hz * 1.004 * t) + 0.25 * Math.sin(TAU * hz * 2 * t))), gain);
   const pluck = (at: number, hz: number, gain: number) => {
-    const buf = note(`pluck ${hz}`, 0.9, (t) => Math.min(1, t * 400) * Math.exp(-t * 6) * (Math.sin(TAU * hz * t) + 0.35 * Math.exp(-t * 10) * Math.sin(TAU * hz * 3 * t)));
+    const buf = note(`pluck ${hz}`, 0.9, (t) => Math.min(1, t * 400) * LEADS[track.lead](t, TAU * hz));
     // Two echoes, each softer: space without a reverb.
     for (const [delay, g] of [[0, 1], [BEAT * 0.75, 0.35], [BEAT * 1.5, 0.14]]) {
       lay(at + delay, buf, gain * g);
@@ -51,21 +53,28 @@ export function soundtrack(stations: Station[], seconds: number, seed: number, c
 
   const root = [130.81, 146.83, 116.54, 123.47][seed % 4];
   const hz = (semi: number) => root * 2 ** (semi / 12);
-  const CHORDS = [[0, 7, 16], [-3, 4, 12], [-7, 0, 9], [-5, 2, 11]];
-  const MELODY = [12, 19, 16, 23, 19, 16, 24, 19];
   const punch = stations.at(-1)!.start;
   for (let b = 0; b * BEAT < seconds; b++) {
     const at = b * BEAT;
-    const chord = CHORDS[Math.floor(b / 4) % 4];
+    const chord = track.chords[Math.floor(b / 4) % track.chords.length];
     if (b % 4 === 0) {
       chord.forEach((s) => pad(at, Math.min(4 * BEAT + 0.4, seconds - at), hz(s), 0.045));
       pad(at, Math.min(4 * BEAT + 0.4, seconds - at), hz(chord[0] - 12), 0.07);
     }
     // Everything rhythmic drops out just before the ending, so the punchline has room.
     if (at >= punch - 2 * BEAT && at < punch) continue;
-    if (b % 2 === 0) add(at, 0.3, (t) => 0.3 * Math.exp(-t * 16) * Math.sin(TAU * (46 * t + 2 * (1 - Math.exp(-t * 28)))));
-    add(at + BEAT / 2, 0.06, (t) => 0.02 * Math.min(1, t * 200) * Math.exp(-t * 60) * noise());
-    pluck(at, hz(MELODY[(b + (seed % 3)) % 8] + (chord[0] === -7 && b % 4 === 3 ? 2 : 0)), 0.075);
+    const bar = b % 4;
+    if (track.kick.includes(bar)) add(at, 0.3, (t) => 0.3 * Math.exp(-t * 16) * Math.sin(TAU * (46 * t + 2 * (1 - Math.exp(-t * 28)))));
+    // A hand drum: a low note that bends up, and a dry high one between beats.
+    if (track.drum) {
+      if (bar === 0 || bar === 2) add(at, 0.4, (t) => 0.2 * Math.min(1, t * 300) * Math.exp(-t * 9) * Math.sin(TAU * (78 * t + 30 * t * t)));
+      for (const d of bar === 1 ? [0, 0.5] : bar === 3 ? [0, 0.5, 0.75] : [0.5]) add(at + d * BEAT, 0.12, (t) => 0.09 * Math.exp(-t * 42) * (Math.sin(TAU * 330 * t) + 0.5 * Math.sin(TAU * 540 * t)));
+    }
+    if (track.clap && bar % 2 === 1) add(at, 0.14, (t) => 0.06 * Math.exp(-t * 30) * noise());
+    for (const d of track.hats) add(at + d * BEAT, 0.06, (t) => 0.02 * Math.min(1, t * 200) * Math.exp(-t * 60) * noise());
+    if (track.bass) for (const d of [0, 0.5]) add(at + d * BEAT, BEAT * 0.45, (t) => 0.09 * Math.min(1, t * 200) * Math.exp(-t * 5) * Math.tanh(2 * Math.sin(TAU * hz(chord[0] - 12) * t)));
+    const semi = track.melody[(b + (seed % 3)) % track.melody.length];
+    if (semi !== null) pluck(at, hz(semi + (track === trackOf(undefined) && chord[0] === -7 && bar === 3 ? 2 : 0)), 0.075);
   }
   let low = 0;
   stations.forEach((s, i) => {
@@ -73,7 +82,7 @@ export function soundtrack(stations: Station[], seconds: number, seed: number, c
       low += (0.04 + 0.22 * Math.min(1, t / 0.4)) * (noise() - low);
       return 0.16 * low * (t < 0.4 ? (t / 0.4) ** 2 : Math.max(0, 1 - (t - 0.4) / 0.2));
     });
-    if (s.kind === "end") [12, 16, 19, 24, 28].forEach((semi, k) => pluck(s.start + k * 0.06, hz(semi), 0.11));
+    if (s.kind === "end") track.ending.forEach((semi, k) => pluck(s.start + k * 0.06, hz(semi), 0.11));
   });
 
   const root2 = root * 4; // effects are in the music's own key
@@ -92,6 +101,14 @@ export function soundtrack(stations: Station[], seconds: number, seed: number, c
   for (let i = 0; i < n; i++) mix[i] = Math.tanh(mix[i] * 1.4) * Math.min(1, (n - i) / fade);
   return wav(mix, RATE);
 }
+
+const LEADS: Record<Track["lead"], (t: number, w: number) => number> = {
+  pluck: (t, w) => Math.exp(-t * 6) * (Math.sin(w * t) + 0.35 * Math.exp(-t * 10) * Math.sin(w * 3 * t)),
+  bell: (t, w) => Math.exp(-t * 3.5) * (0.8 * Math.sin(w * t) + 0.35 * Math.exp(-t * 5) * Math.sin(w * 2.76 * t)),
+  marimba: (t, w) => Math.exp(-t * 11) * (1.2 * Math.sin(w * t) + 0.4 * Math.exp(-t * 30) * Math.sin(w * 4 * t)),
+  square: (t, w) => Math.exp(-t * 9) * 0.5 * Math.tanh(3 * Math.sin(w * t)),
+  strings: (t, w) => Math.exp(-t * 4) * 0.45 * (Math.sin(w * t) + 0.5 * Math.sin(w * 2 * t) + 0.33 * Math.sin(w * 3 * t) + 0.25 * Math.sin(w * 4 * t)),
+};
 
 /** Average level of the parts where someone is speaking. */
 function loudness(clip: Float32Array): number {

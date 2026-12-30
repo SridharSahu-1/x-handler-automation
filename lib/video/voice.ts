@@ -87,6 +87,7 @@ export async function speak(spec: ReelSpec): Promise<Voice | null> {
   const said = await forTheEar(written.map((l) => l.text));
   const lines = written.map((l, i) => ({ ...l, text: said[i] }));
   const google = createGoogleGenerativeAI({ apiKey });
+  const names = spec.design?.voices ?? VOICES;
   const speakers = [...new Set(lines.map((l) => l.voice))];
   const models = (optionalEnv("GEMINI_TTS_MODEL") ?? DEFAULT_MODELS).split(",").map((x) => x.trim()).filter(Boolean);
   // The best model gets a second try before the lighter one is used: it's where the good takes come from.
@@ -106,12 +107,12 @@ export async function speak(spec: ReelSpec): Promise<Voice | null> {
               text: "",
               providerOptions: {
                 google: {
-                  multiSpeakerVoiceConfig: { speakerVoiceConfigs: speakers.map((x) => ({ speaker: x, voiceConfig: { prebuiltVoiceConfig: { voiceName: VOICES[x] } } })) },
+                  multiSpeakerVoiceConfig: { speakerVoiceConfigs: speakers.map((x) => ({ speaker: x, voiceConfig: { prebuiltVoiceConfig: { voiceName: names[x] } } })) },
                   turns: lines.map((l) => ({ text: `${l.text} <short pause>`, speechMetadata: { speaker: l.voice, style: styleFor(l) } })),
                 } satisfies GoogleSpeechModelOptions,
               },
             }
-          : { text: lines.map((l) => l.text).join(" <short pause>\n"), voice: VOICES[speakers[0]], instructions: styleFor({ ...lines[0], who: undefined, mood: "Telling a short story with changing energy" }) }),
+          : { text: lines.map((l) => l.text).join(" <short pause>\n"), voice: names[speakers[0]], instructions: styleFor({ ...lines[0], who: undefined, mood: "Telling a short story with changing energy" }) }),
       });
       const take = readWav(audio.uint8Array);
       const cut = splitLines(take.pcm, take.rate, written.map((l) => l.text));

@@ -1,5 +1,6 @@
 import type { ReelSpec } from "../db/schema";
 import { ICONS } from "./icons";
+import { trackOf } from "./tracks";
 
 export const FPS = 30;
 export const BPM = 120;
@@ -15,29 +16,30 @@ export type SpokenLine = { text: string; voice: "female" | "male"; mood?: string
 export type Station = { kind: "hook" | "beat" | "end"; label?: string; icon: string; voice: SpokenLine["voice"]; text: string; start: number; end: number; /** When the line is spoken (or, with no voice, read). */ say: { start: number; end: number } };
 
 /** Beats a scene stays up when nobody speaks: time to read it on a phone. */
-function beatsFor(text: string, kind: Station["kind"]) {
+function beatsFor(text: string, kind: Station["kind"], beat: number) {
   const words = text.trim().split(/\s+/).length;
   const seconds = 1.1 + words * 0.3 + (kind === "end" ? 1.2 : 0);
-  return Math.max(kind === "beat" ? 4 : 5, Math.ceil(seconds / BEAT));
+  return Math.max(kind === "beat" ? 4 : 5, Math.ceil(seconds / beat));
 }
 
 /** Lays the script out on the beat grid: hook → scenes → punchline or takeaway. With a voice, scenes last as long as their line. */
-export function timeline(spec: ReelSpec, spoken?: number[]): { stations: Station[]; seconds: number } {
+export function timeline(spec: ReelSpec, spoken?: number[]): { stations: Station[]; seconds: number; /** Seconds in a beat of this reel's music. */ beat: number } {
   const raw = [
     { kind: "hook" as const, icon: spec.hookIcon, voice: spec.narrator, text: spec.hook },
     ...spec.scenes.map((s) => ({ kind: "beat" as const, label: s.label, icon: s.icon, voice: s.voice, text: s.text })),
     { kind: "end" as const, icon: spec.endIcon, voice: spec.endVoice, text: spec.end },
   ];
+  const length = 60 / trackOf(spec.design?.track).bpm;
   let beat = 0;
   const stations = raw.map((r, i) => {
-    const start = beat * BEAT;
+    const start = beat * length;
     const line = spoken?.[i];
-    const beats = line === undefined ? beatsFor(r.text, r.kind) : Math.max(3, Math.ceil((VOICE_LEAD + line + VOICE_TAIL + (r.kind === "end" ? 1.2 : 0)) / BEAT));
+    const beats = line === undefined ? beatsFor(r.text, r.kind, length) : Math.max(3, Math.ceil((VOICE_LEAD + line + VOICE_TAIL + (r.kind === "end" ? 1.2 : 0)) / length));
     beat += beats;
     const from = start + (line === undefined ? 0.1 : VOICE_LEAD);
-    return { ...r, start, end: beat * BEAT, say: { start: from, end: from + (line ?? beats * BEAT * 0.6) } };
+    return { ...r, start, end: beat * length, say: { start: from, end: from + (line ?? beats * length * 0.6) } };
   });
-  return { stations, seconds: beat * BEAT };
+  return { stations, seconds: beat * length, beat: length };
 }
 
 /** The script as it's read aloud, one entry per scene. */
@@ -54,6 +56,9 @@ export function reelText(spec: ReelSpec): string {
   return [spec.hook, ...spec.scenes.map((s) => `${s.label ? `${s.label}: ` : ""}${s.text}${s.title ? ` [headline: ${s.title}]` : ""}${s.show?.items.length ? (s.show.type === "photo" ? ` [stock photo: ${s.show.items[0]}]` : ` [on screen: ${s.show.items.join(" / ")}]`) : ""}`), spec.end].join("\n");
 }
 
+/** Characters that fit in each picture, where that isn't 26. */
+const ROOM: Partial<Record<NonNullable<ReelSpec["scenes"][number]["show"]>["type"], number>> = { source: Infinity, photo: Infinity, timeline: 36, checklist: 32, screen: 30, quote: 110 };
+
 /** Problems with a script that need no LLM. */
 export function reelProblems(spec: ReelSpec): string[] {
   const out: string[] = [];
@@ -62,7 +67,8 @@ export function reelProblems(spec: ReelSpec): string[] {
   spec.scenes.forEach((s, i) => {
     if (s.text.length > 65) out.push(`reel scene ${i + 1} too long to say in one breath (${s.text.length}/65 characters)`);
     if ((s.title?.length ?? 0) > 36) out.push(`reel scene ${i + 1} headline too long (${s.title!.length}/36 characters)`);
-    if (s.show?.type !== "source" && s.show?.type !== "photo") s.show?.items.forEach((t) => t.length > 26 && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/26 characters)`));
+    const room = s.show && ROOM[s.show.type] !== undefined ? ROOM[s.show.type]! : 26;
+    s.show?.items.forEach((t) => t.length > room && out.push(`reel scene ${i + 1}: on-screen text "${t}" too long (${t.length}/${room} characters)`));
   });
   if (spec.style === "story" && (!spec.hookShot || !spec.endShot || spec.scenes.some((s) => !s.shot))) out.push("story needs `hookShot`, `endShot` and a `shot` for every scene");
   if (spec.end.length > 65) out.push(`reel ending too long (${spec.end.length}/65 characters)`);
