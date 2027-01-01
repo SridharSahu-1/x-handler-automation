@@ -7,3 +7,17 @@ __pycache__
 
 # Browser profiles left by the toy renderer
 tools/toys/prof-*
+
+# Local builds, development databases and reference media
+dist
+.env*
+tools
+scripts/desk/*.flac
+scripts/desk/*.png
+scripts/desk/candle*.mjs
+scripts/desk/popups.mjs
+scripts/desk/*finish*.mjs
+scripts/desk/compare*.mjs
+scripts/desk/export*.mjs
+scripts/desk/render.mjs
+*.tsbuildinfo

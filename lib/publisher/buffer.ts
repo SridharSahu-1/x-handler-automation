@@ -1,3 +1,5 @@
+import { accounts, metric } from "../api-accounts";
+import { trackedFetch } from "../usage";
 import { optionalEnv } from "../env";
 import { log } from "../log";
 import { getSettings, setSetting } from "../settings";
@@ -14,7 +16,7 @@ const UPLOADS = "https://uploads.buffer.com/uploads/url";
 type GqlResponse<T> = { data?: T; errors?: { message: string }[] };
 
 export async function bufferGql<T>(key: string, query: string, variables: Record<string, unknown> = {}): Promise<T> {
-  const res = await fetch(API, {
+  const res = await trackedFetch(metric("buffer", accounts("buffer").find(a => a.key === key)?.slot))(API, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, variables }),
@@ -183,7 +185,7 @@ function upload(key: string, org: string, url: string): Promise<string | null> {
   const run = (async () => {
     try {
       const filename = decodeURIComponent(new URL(url).pathname.split("/").pop() || "file");
-      const res = await fetch(UPLOADS, {
+      const res = await trackedFetch(metric("buffer", accounts("buffer").find(a => a.key === key)?.slot))(UPLOADS, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "wait=30" },
         body: JSON.stringify({ url, metadata: { filename, organizationId: org } }),

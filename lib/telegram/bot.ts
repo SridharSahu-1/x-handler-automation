@@ -1,7 +1,13 @@
+import { renderPanel } from "./devices";
+import { editions } from "../video/classic/design";
+import { redrawDraft } from "@/workflows/redraw";
+import { account, inventory, metric } from "../api-accounts";
+import { trackedFetch, draftTokenReport, usageNote, usageReport } from "../usage";
+import { createHash } from "node:crypto";
 import { Bot, InlineKeyboard, InputFile, type Context } from "grammy";
 import { experimental_transcribe as transcribe } from "ai";
 import { createGroq } from "@ai-sdk/groq";
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt } from "drizzle-orm";
 import { start } from "workflow/api";
 import { loginLink } from "./login";
 import { canReviewDraft } from "../draft-status";
@@ -29,7 +35,7 @@ import { regulars, setRegular, followSuggestions } from "../growth/accounts";
 import { allTopics, saveBuildNote } from "../content/pipeline";
 import { GOALS } from "../growth/coach";
 import { isLook, LOOKS, STORY_LOOKS, takes, type Look } from "../formats";
-import { MAIN, SERVICES, SERVICE_NAMES, allBrands, brandName, brandSettings, isBrand, isConnected, looksOf, sideBrands, type Brand } from "../brands";
+import { MAIN, SERVICES, SERVICE_NAMES, defaultNetworks, allBrands, brandName, brandSettings, isBrand, isConnected, looksOf, sideBrands, type Brand } from "../brands";
 import { moveDraft } from "../actions/move";
 
 const REGEN_REASONS: Record<string, string> = {
@@ -39,7 +45,14 @@ const REGEN_REASONS: Record<string, string> = {
   ai: "Sounds AI-written. More specific, less polished, fewer tidy parallel structures.",
 };
 
-const HELP = `<b>Growing (your daily coach)</b>
+const HELP = `<b>Publishing</b>
+/drafts — review, switch accounts and choose networks
+/devices — download the Mac worker or manage devices
+/worker — download the Mac worker ZIP
+/keys — configured API slots
+/usage — API calls and tokens across accounts
+/usage 123 — model tokens for draft #123
+<b>Growing (your daily coach)</b>
 /today - today's plan: replies, follows, regulars, profile fixes
 /recap - how today went, with suggestions
 /build &lt;what you did&gt; - turn today's work into a build-in-public post
@@ -87,12 +100,12 @@ function isOwner(ctx: Context) {
 }
 
 async function transcribeVoice(ctx: Context): Promise<string | null> {
-  const key = optionalEnv("GROQ_API_KEY");
+  const a = account("groq");
   const fileId = ctx.message?.voice?.file_id ?? ctx.message?.audio?.file_id;
-  if (!key || !fileId) return null;
+  if (!a || !fileId) return null;
   const file = await ctx.api.getFile(fileId);
   const audio = new Uint8Array(await (await fetch(`https://api.telegram.org/file/bot${env("TELEGRAM_BOT_TOKEN")}/${file.file_path}`)).arrayBuffer());
-  const { text } = await transcribe({ model: createGroq({ apiKey: key }).transcription("whisper-large-v3-turbo"), audio });
+  const { text } = await transcribe({ model: createGroq({ apiKey: a.key, fetch: trackedFetch(metric("groq-audio", a.slot)) }).transcription("whisper-large-v3-turbo"), audio });
   return text.trim();
 }
 
@@ -470,9 +483,64 @@ export function getBot() {
     return ctx.reply("Worth following (they keep showing up in your niche). Follow the ones you'd actually read:", { reply_markup: kb });
   });
 
+  const queue = async (ctx: Context, before?: number, brand?: string) => {
+    const s = await getSettings(), t = schema.drafts;
+    const rows = await db().select().from(t).where(and(
+      inArray(t.status, ["pending", "approved", "expired"]),
+      before ? lt(t.id, before) : undefined, brand ? eq(t.brand, brand) : undefined,
+    )).orderBy(desc(t.id)).limit(9);
+    const kb = new InlineKeyboard();
+    for (const d of rows.slice(0,8)) {
+      const text = d.editedText ?? d.variants[d.chosen]?.text ?? d.format ?? "";
+      kb.text(`#${d.id} · ${brandName(s,d.brand)} · ${text.slice(0,32)}`, `review:${d.id}`).row();
+    }
+    if (rows.length > 8) kb.text("Older drafts", `queue:${rows[7].id}:${brand ?? ""}`).row();
+    if (brand || before) kb.text("All accounts", "queue:0").row();
+    for (const account of allBrands(s)) {
+      if (account !== brand) kb.text(brandName(s,account), `queue:0:${account}`).row();
+    }
+    return ctx.reply(`${brand ? brandName(s,brand) : "All accounts"} · ${rows.length ? "Choose a draft to review" : "No open drafts. Try /new or /add."}`, { reply_markup: kb });
+  };
+  bot.command("drafts", ctx => queue(ctx));
+  bot.command("worker", async ctx => { await renderPanel(ctx, "download"); });
+  bot.command("devices", ctx => renderPanel(ctx));
+
+  bot.command("keys", ctx => {
+    const rows = inventory();
+    return ctx.reply(["Server API keys · configured slots", ...rows, rows.length ? "Use /usage for activity and /accounts for destinations." : "No numbered providers configured.", "Keep secrets in server settings. Never send keys here."].join("\n"));
+  });
+
+  bot.command("usage", async ctx => {
+    const arg = ctx.match.trim().replace(/^#/, "");
+    if (arg) {
+      if (!/^\d+$/.test(arg) || !Number.isSafeInteger(Number(arg))) return ctx.reply("Use /usage or /usage 123 for a draft.");
+      const totals = await draftTokenReport(Number(arg));
+      if (!totals) return ctx.reply(`No model tokens recorded for draft #${arg}.`);
+      return ctx.reply([`Draft #${arg} · ${totals.input + totals.output} reported tokens`,
+        `${totals.input} input · ${totals.output} output`,
+        "Includes metered draft steps and redraws. Excludes planning, research, speech synthesis and embeddings."].join("\n"));
+    }
+    const rows = await usageReport();
+    const report = ["API usage · all accounts", ...rows.map(r =>
+      `${r.api} · ${r.hour} this hour · ${r.today} today${r.api === "monid" ? "" : ` (${r.failed} failed)`} · ${r.week} in 7 days`),
+      ...rows.filter(r => r.input != null || r.output != null).map(r =>
+        `${r.api} today · ${r.input ?? "—"} input · ${r.output ?? "—"} output tokens`),
+      rows.length ? "" : "No recorded calls in seven days.", "For a single draft use /usage 123.", usageNote];
+    let page = "";
+    for (const line of report) {
+      if (page.length + line.length > 3900) {
+        await ctx.reply(page);
+        page = "";
+      }
+      page += (page ? "\n" : "") + line;
+    }
+    return ctx.reply(page);
+  });
+
   bot.command(["accounts", "account"], async (ctx) => {
     const base = optionalEnv("APP_URL");
-    const kb = base ? new InlineKeyboard().url("Connect or change", new URL("/accounts", base).toString()) : undefined;
+    const kb = new InlineKeyboard().text("Review drafts", "queue:0").text("New draft", "compose:0").row();
+    if (base) kb.url("Connect or change", new URL("/accounts", base).toString());
     return ctx.reply(`👥 <b>Your accounts</b>\n${await accountsText()}`, { parse_mode: "HTML", reply_markup: kb });
   });
 
@@ -624,6 +692,59 @@ export function getBot() {
     let answer = "";
     try {
       switch (kind) {
+        case "device": {
+          await renderPanel(ctx, a, Number(b));
+          break;
+        }
+        case "deskRetry": {
+          const d = await getDraft(id);
+          if (!d || d.look !== "desk" || !["pending", "expired"].includes(d.status) || d.variants[d.chosen]?.videoUrl) {
+            answer = "Open /drafts for the current version.";
+            break;
+          }
+          const { devicesReady } = await import("../render/queue");
+          if (!await devicesReady()) {
+            answer = "Start a paired renderer and check /devices first.";
+            break;
+          }
+          await start(redrawDraft, [id]);
+          await ctx.editMessageReplyMarkup();
+          answer = "Retrying Cinematic Desk with your saved script.";
+          break;
+        }
+        case "style": {
+          const d = await getDraft(id);
+          if (!d || !["pending", "expired"].includes(d.status) || d.look !== "classic" || d.variants[d.chosen]?.asset?.kind !== "reel") {
+            answer = "Choose an unapproved Classic reel.";
+            break;
+          }
+          if (!b) {
+            const kb = new InlineKeyboard();
+            editions.forEach((e, i) => {
+              kb.text(`${i+1} · ${e.palette} / ${e.backdrop}`, `style:${id}:${i}`);
+              if (i % 2) kb.row();
+            });
+            kb.text("Back", `back:${id}`);
+            await ctx.editMessageReplyMarkup({ reply_markup: kb });
+          } else if (editions[Number(b)]) {
+            await start(redrawDraft, [id, Number(b)]);
+            await ctx.editMessageReplyMarkup();
+            answer = `Making Classic ${Number(b)+1} with the same script. I'll send a new card when it's ready.`;
+          }
+          break;
+        }
+        case "compose":
+          await askAccount(ctx, { format: "new" });
+          break;
+        case "queue":
+          await queue(ctx, id, b || undefined);
+          break;
+        case "review": {
+          const d = await getDraft(id);
+          if (d && canReviewDraft(d.status)) await sendDraftCard(d);
+          else answer = "This draft is closed.";
+          break;
+        }
         case "where":
         case "dest": {
           const d = await getDraft(id);
@@ -639,13 +760,22 @@ export function getBot() {
             await ctx.editMessageReplyMarkup({ reply_markup: draftKeyboard((await getDraft(id))!) });
             break;
           }
-          const kb = new InlineKeyboard().text("Account defaults", `dest:${id}:default`).row();
+          const defaults = defaultNetworks(await getSettings(), d.brand, !!d.variants[d.chosen]?.videoUrl, choices);
+          const names = defaults.map(n => SERVICE_NAMES[n]).join(" + ");
+          const kb = new InlineKeyboard();
+          if (names) kb.text(`Defaults · ${names}`, `dest:${id}:default`).row();
           for (let mask = 1; mask < 2 ** choices.length; mask++) {
             const selected = choices.filter((_, i) => mask & (1 << i));
             const codes = selected.map(s => SERVICES.indexOf(s)).join("");
             kb.text(selected.map(s => SERVICE_NAMES[s]).join(" + "), `dest:${id}:${codes}`).row();
           }
+          kb.text("Back", `back:${id}`);
           await ctx.editMessageReplyMarkup({ reply_markup: kb });
+          break;
+        }
+        case "back": {
+          const d = await getDraft(id);
+          if (d && canReviewDraft(d.status)) await ctx.editMessageReplyMarkup({ reply_markup: draftKeyboard(d) });
           break;
         }
         case "mv": {
@@ -742,11 +872,31 @@ export function getBot() {
           break;
         }
         case "ap":
-          answer = await decide(id, { action: "approve" });
+        case "pn": {
+          const [d, s] = await Promise.all([getDraft(id), getSettings()]);
+          if (!d || !canReviewDraft(d.status)) { answer = d ? `Draft is already ${d.status}.` : "Draft not found."; break; }
+          if (s.paused) { answer = "Posting is paused. Resume before approving."; break; }
+          const options = await destinationOptions(d);
+          const selected = d.destinations ?? defaultNetworks(s, d.brand, !!d.variants[d.chosen]?.videoUrl, options);
+          const name = brandName(s, d.brand);
+          if (!selected.length || selected.some(n => !options.includes(n))) {
+            answer = "Choose connected networks or switch accounts first.";
+            break;
+          }
+          const now = kind === "pn" || !d.hookToken || d.status === "expired";
+          const token = createHash("sha256").update(JSON.stringify([kind, d.id, d.brand, name, d.updatedAt, d.chosen, d.editedText, selected, now, brandSettings(s,d.brand).channels])).digest("hex").slice(0,16);
+          if (!b) {
+            const kb = new InlineKeyboard().text(`${now ? "Post now" : "Approve for slot"} · ${name} → ${selected.map(n => SERVICE_NAMES[n]).join(" + ")}`, `${kind}:${id}:${token}`).row()
+              .text("Change networks", `where:${id}`).text("Back", `back:${id}`);
+            await ctx.editMessageReplyMarkup({ reply_markup: kb });
+          } else if (b !== token) {
+            answer = "The draft or destination changed. Review the latest card.";
+            await sendDraftCard(d);
+          } else {
+            answer = await decide(id, kind === "pn" ? { action: "approve", now: true } : { action: "approve" });
+          }
           break;
-        case "pn":
-          answer = await decide(id, { action: "approve", now: true });
-          break;
+        }
         case "sk":
           answer = await decide(id, { action: "skip" });
           break;

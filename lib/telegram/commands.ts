@@ -2,6 +2,11 @@ import type { Format } from "../formats";
 
 /** The command menu Telegram shows next to the message box. */
 export const MENU = [
+  { command: "drafts", description: "Review drafts by account and choose where to post" },
+  { command: "worker", description: "Download the Cinematic Desk Mac worker" },
+  { command: "devices", description: "Pair, select or pause rendering devices" },
+  { command: "keys", description: "Configured API slots · no secrets" },
+  { command: "usage", description: "API requests and tokens · /usage 123 for a draft" },
   { command: "reel", description: "Make a short video about a topic" },
   { command: "story", description: "A story reel in 3 parts" },
   { command: "add", description: "Save your own post for an account" },

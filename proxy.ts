@@ -4,6 +4,7 @@ import { SESSION_COOKIE, verifySession } from "@/lib/auth";
 // Dashboard is single-user. Webhooks/crons authenticate themselves with their own secrets.
 // The studio upload checks the session itself: a request passing through here has its body cut off at 10 MB.
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === "/api/render-worker") return NextResponse.next();
   const ok = await verifySession(request.cookies.get(SESSION_COOKIE)?.value);
   if (ok) return NextResponse.next();
   if (request.nextUrl.pathname.startsWith("/api/")) return NextResponse.json({ error: "unauthorized" }, { status: 401 });

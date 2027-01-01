@@ -1,3 +1,4 @@
+import { accounts as apiAccounts } from "@/lib/api-accounts";
 import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
@@ -30,13 +31,13 @@ async function Overview() {
   const sum = (k: "impressions" | "likes" | "replies" | "bookmarks") => [...data.metrics.values()].reduce((t, m) => t + m[k], 0);
   const pending = data.drafts.find((d) => d.status === "pending");
   const providers = [
-    ["Gemini", optionalEnv("GOOGLE_GENERATIVE_AI_API_KEY")],
-    ["Groq", optionalEnv("GROQ_API_KEY")],
-    ["Mistral", optionalEnv("MISTRAL_API_KEY")],
-    ["OpenRouter", optionalEnv("OPENROUTER_API_KEY")],
-    ["Tavily", optionalEnv("TAVILY_API_KEY")],
-    ["Exa", optionalEnv("EXA_API_KEY")],
-    ["Serper", optionalEnv("SERPER_API_KEY")],
+    ["Gemini", !!apiAccounts("gemini").length],
+    ["Groq", !!apiAccounts("groq").length],
+    ["Mistral", !!apiAccounts("mistral").length],
+    ["OpenRouter", !!apiAccounts("openrouter").length],
+    ["Tavily", !!apiAccounts("tavily").length],
+    ["Exa", !!apiAccounts("exa").length],
+    ["Serper", !!apiAccounts("serper").length],
     [`Posting: ${{ xapi: "X API", buffer: "Buffer", manual: "manual (you tap post)" }[await publisherMode()]}`, true],
     ["Telegram", optionalEnv("TELEGRAM_BOT_TOKEN")],
     ["Blob", optionalEnv("BLOB_READ_WRITE_TOKEN")],

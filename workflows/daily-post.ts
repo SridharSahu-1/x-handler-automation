@@ -1,3 +1,4 @@
+import { deviceRender } from "./device";
 import { createHook, getWorkflowMetadata, sleep } from "workflow";
 import type { Decision } from "@/lib/actions/drafts";
 import type { Format, Look } from "@/lib/formats";
@@ -98,7 +99,8 @@ async function buildDraft(plan: Awaited<ReturnType<typeof planStep>>, kind: Kind
     await directDraftStep(draftId);
     await shoot(draftId);
     await film(draftId);
-    return await finishDraftStep(draftId);
+    const result = await deviceRender(draftId, false);
+    return await finishDraftStep(draftId, result);
   } catch (e) {
     await failDraftStep(draftId, e instanceof Error ? e.message : String(e));
     throw e;

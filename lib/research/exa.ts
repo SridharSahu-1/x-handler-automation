@@ -1,11 +1,13 @@
-import { optionalEnv } from "../env";
+import { trackedFetch } from "../usage";
+import { accounts, account, metric } from "../api-accounts";
 import type { SearchProvider } from "./types";
 
-export const exa: SearchProvider | null = optionalEnv("EXA_API_KEY")
+export const exa: SearchProvider | null = accounts("exa").length
   ? async (query, { days = 7, max = 6 }) => {
-      const res = await fetch("https://api.exa.ai/search", {
+      const a = account("exa")!;
+      const res = await trackedFetch(metric("exa", a.slot))("https://api.exa.ai/search", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": process.env.EXA_API_KEY! },
+        headers: { "content-type": "application/json", "x-api-key": a.key },
         body: JSON.stringify({
           query,
           numResults: max,
@@ -56,12 +58,12 @@ export async function exaPosts(query: string, opts: { hours?: number; max?: numb
     const f = toFound(url, text);
     if (f && f.ageH <= hours && !out.has(f.id)) out.set(f.id, f);
   };
-  const exaKey = optionalEnv("EXA_API_KEY");
+  const exaKey = account("exa");
   if (exaKey) {
     try {
-      const res = await fetch("https://api.exa.ai/search", {
+      const res = await trackedFetch(metric("exa", exaKey.slot))("https://api.exa.ai/search", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": exaKey },
+        headers: { "content-type": "application/json", "x-api-key": exaKey.key },
         body: JSON.stringify({
           query,
           includeDomains: X_DOMAINS,
@@ -77,12 +79,12 @@ export async function exaPosts(query: string, opts: { hours?: number; max?: numb
       errors.push(e instanceof Error ? e.message : String(e));
     }
   }
-  const tavilyKey = optionalEnv("TAVILY_API_KEY");
+  const tavilyKey = account("tavily");
   if (tavilyKey && out.size < max) {
     try {
-      const res = await fetch("https://api.tavily.com/search", {
+      const res = await trackedFetch(metric("tavily", tavilyKey.slot))("https://api.tavily.com/search", {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${tavilyKey}` },
+        headers: { "content-type": "application/json", authorization: `Bearer ${tavilyKey.key}` },
         body: JSON.stringify({ query, include_domains: X_DOMAINS, time_range: hours <= 24 ? "day" : "week", max_results: max, search_depth: "basic" }),
       });
       if (!res.ok) throw new Error(`tavily ${res.status}: ${(await res.text()).slice(0, 200)}`);

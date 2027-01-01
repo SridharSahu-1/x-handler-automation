@@ -1,3 +1,4 @@
+import { recordTokens } from "./meter";
 import { generateText, Output, embed, isStepCount, type ToolSet, type LanguageModel } from "ai";
 import type { z } from "zod";
 import { languageModels, embeddingModel, PROVIDERS, type ProviderName } from "./providers";
@@ -51,14 +52,14 @@ export function retryDelay(message: string, attempt: number): number {
 }
 
 /** Runs the request against each configured provider's models until one succeeds. */
-async function withFallback<T>(prefer: ProviderName | undefined, fn: (model: LanguageModel) => Promise<T>, only?: ProviderName): Promise<T> {
+async function withFallback<T>(prefer: ProviderName | undefined, fn: (model: LanguageModel, provider: ProviderName, slot: number) => Promise<T>, only?: ProviderName): Promise<T> {
   const errors: string[] = [];
-  const all = (only ? [only] : await chain(prefer)).flatMap((p) => languageModels(p).map((m) => ({ ...m, key: `${p}:${m.id}` })));
+  const all = (only ? [only] : await chain(prefer)).flatMap((p) => languageModels(p).map((m) => ({ ...m, provider: p, key: `${p}:${m.id}` })));
   const ready = all.filter((m) => (cooldownUntil.get(m.key) ?? 0) <= Date.now());
   // If every model is cooling down, try them all anyway rather than fail outright.
   for (const m of ready.length ? ready : all) {
     try {
-      return await fn(m.model);
+      return await fn(m.model, m.provider, m.slot);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       errors.push(`${m.key}: ${msg}`);
@@ -72,7 +73,7 @@ async function withFallback<T>(prefer: ProviderName | undefined, fn: (model: Lan
 
 export async function llmText(opts: Common & { tools?: ToolSet; maxSteps?: number }) {
   if (isMock()) return mockText(opts.prompt);
-  return withFallback(opts.prefer, async (model) => {
+  return withFallback(opts.prefer, async (model, provider, slot) => {
     const res = await generateText({
       model,
       system: opts.system,
@@ -82,13 +83,14 @@ export async function llmText(opts: Common & { tools?: ToolSet; maxSteps?: numbe
       maxRetries: 1,
       stopWhen: isStepCount(opts.maxSteps ?? 1),
     });
+    await recordTokens(provider, res.totalUsage, slot);
     return res.text;
   });
 }
 
 export async function llmObject<S extends z.ZodType>(opts: Common & { schema: S }): Promise<z.infer<S>> {
   if (isMock()) return opts.schema.parse(mockObject(opts.system, opts.prompt));
-  return withFallback(opts.prefer, async (model) => {
+  return withFallback(opts.prefer, async (model, provider, slot) => {
     const res = await generateText({
       model,
       system: opts.system,
@@ -99,6 +101,7 @@ export async function llmObject<S extends z.ZodType>(opts: Common & { schema: S 
       output: Output.object({ schema: opts.schema }),
       maxRetries: 1,
     });
+    await recordTokens(provider, res.totalUsage, slot);
     return res.output as z.infer<S>;
   }, opts.files?.length ? "gemini" : undefined);
 }

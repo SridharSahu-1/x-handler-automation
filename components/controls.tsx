@@ -16,12 +16,12 @@ export function PauseToggle({ paused }: { paused: boolean }) {
   );
 }
 
-export function NewDraftButton({ withTopic = false, accounts }: { withTopic?: boolean; accounts: AccountView[] }) {
+export function NewDraftButton({ withTopic = false, accounts, initial = MAIN }: { initial?: string; withTopic?: boolean; accounts: AccountView[] }) {
   const [pending, start] = useTransition();
   const [topic, setTopic] = useState("");
-  const [format, setFormat] = useState("");
+  const [format, setFormat] = useState<string>(accounts.find(a => a.id === initial)?.kind === "fiction" ? REEL_FORMAT : "");
   const [look, setLook] = useState("");
-  const [brand, setBrand] = useState(MAIN);
+  const [brand, setBrand] = useState(initial);
   const story = format === SERIES_FORMAT;
   const reel = format === REEL_FORMAT || story;
   // A story, and each account, only comes in some of the looks.
@@ -75,7 +75,7 @@ export function NewDraftButton({ withTopic = false, accounts }: { withTopic?: bo
   );
 }
 
-export function AddContent({ accounts }: { accounts: AccountView[] }) {
+export function AddContent({ accounts, initial }: { initial?: string; accounts: AccountView[] }) {
   const [pending, start] = useTransition();
   const [message, setMessage] = useState("");
   return (
@@ -86,7 +86,7 @@ export function AddContent({ accounts }: { accounts: AccountView[] }) {
           setMessage(await saveContent(String(data.get("brand")), String(data.get("text"))));
         });
       }}>
-        <select name="brand" aria-label="Account" className={inputCls}>
+        <select defaultValue={initial} name="brand" aria-label="Account" className={inputCls}>
           {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
         </select>
         <textarea name="text" required aria-label="Post text" placeholder="Write your post" className={inputCls} />

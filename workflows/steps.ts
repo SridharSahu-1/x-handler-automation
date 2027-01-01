@@ -1,3 +1,4 @@
+import { meterDraft } from "@/lib/llm/meter";
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { InlineKeyboard } from "grammy";
 import { db, schema } from "@/lib/db";
@@ -5,7 +6,7 @@ import { accountName, getSettings } from "@/lib/settings";
 import type { Format } from "@/lib/formats";
 import { getStepMetadata, RetryableError } from "workflow";
 import { start } from "workflow/api";
-import { planTopic, researchDraft, writeDraft, reviewVariant, polishDraft, voiceDraft, directDraft, shootFilm, collectFilm, countShots, startShot, keepShots, finishDraft, failDraft, type FilmOrder, type TopicPlan } from "@/lib/content/pipeline";
+import { planTopic, researchDraft, writeDraft, reviewVariant, polishDraft, voiceDraft, directDraft, shootFilm, collectFilm, countShots, startShot, keepShots, queueDesk, finishDraft, failDraft, type FilmOrder, type TopicPlan } from "@/lib/content/pipeline";
 import { retryDelay } from "@/lib/llm";
 import { checkClip } from "@/lib/video/agnes";
 import { publishDraft, getDraft, setDraftStatus, draftParts } from "@/lib/actions/drafts";
@@ -101,38 +102,38 @@ researchDraftStep.maxRetries = 4;
 
 export async function writeDraftStep(draftId: number) {
   "use step";
-  return waitOutLimits(() => writeDraft(draftId));
+  return waitOutLimits(() => meterDraft(draftId, () => writeDraft(draftId)));
 }
 writeDraftStep.maxRetries = 4;
 
 export async function reviewVariantStep(draftId: number, index: number) {
   "use step";
-  return waitOutLimits(() => reviewVariant(draftId, index));
+  return waitOutLimits(() => meterDraft(draftId, () => reviewVariant(draftId, index)));
 }
 reviewVariantStep.maxRetries = 5;
 
 export async function polishDraftStep(draftId: number) {
   "use step";
-  await polishDraft(draftId);
+  await meterDraft(draftId, () => polishDraft(draftId));
 }
 // An extra: if it's cut short, the reel goes ahead with the script it has.
 polishDraftStep.maxRetries = 1;
 
 export async function voiceDraftStep(draftId: number) {
   "use step";
-  await voiceDraft(draftId);
+  await meterDraft(draftId, () => voiceDraft(draftId));
 }
 voiceDraftStep.maxRetries = 1;
 
 export async function directDraftStep(draftId: number) {
   "use step";
-  await directDraft(draftId);
+  await meterDraft(draftId, () => directDraft(draftId));
 }
 directDraftStep.maxRetries = 1;
 
 export async function shootFilmStep(draftId: number) {
   "use step";
-  return shootFilm(draftId);
+  return meterDraft(draftId, () => shootFilm(draftId));
 }
 // Asked twice, it would be filmed (and paid for) twice.
 shootFilmStep.maxRetries = 0;
@@ -148,7 +149,7 @@ export async function countShotsStep(draftId: number) {
 }
 export async function startShotStep(draftId: number, i: number, frame?: string) {
   "use step";
-  return startShot(draftId, i, frame);
+  return meterDraft(draftId, () => startShot(draftId, i, frame));
 }
 // Asked twice, it would be filmed twice.
 startShotStep.maxRetries = 0;
@@ -161,9 +162,25 @@ export async function keepShotsStep(draftId: number, shots: (string | null)[]) {
   await keepShots(draftId, shots);
 }
 
-export async function finishDraftStep(draftId: number) {
+export async function deviceStep(draftId: number, redraw: boolean) {
   "use step";
-  return finishDraft(draftId);
+  try {
+    return await meterDraft(draftId, () => queueDesk(getStepMetadata().stepId, draftId, redraw));
+  } catch {
+    console.warn("Device preparation failed for draft", draftId);
+    return null;
+  }
+}
+
+export async function deviceResultStep(id: number) {
+  "use step";
+  const { poll } = await import("@/lib/render/queue");
+  return poll(id);
+}
+
+export async function finishDraftStep(draftId: number, remote?: import("@/lib/render/protocol").Result & { fingerprint: string }) {
+  "use step";
+  return meterDraft(draftId, () => finishDraft(draftId, remote));
 }
 // Rendering a reel can be cut short by a busy instance; one more try is worth it.
 finishDraftStep.maxRetries = 2;

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { Result } from "../render/protocol";
 import { and, desc, eq, gte, inArray, isNull, lt } from "drizzle-orm";
 import { db, schema } from "../db";
 import { getSettings, type Format, type Settings } from "../settings";
@@ -467,8 +469,8 @@ export async function voiceDraft(draftId: number) {
   if (best?.asset?.kind !== "reel" || best.voice !== undefined) return;
   // Colours, layouts, music and voices are settled before the voice is recorded: it is one of them.
   if (isClassic(d) && !best.asset.design) {
-    const { designFor } = await import("../video/classic/design");
-    best.asset.design = designFor(best.asset, await recentReels(d), d.id);
+    const { editorialDesign } = await import("../video/classic/design");
+    best.asset.design = editorialDesign(best.asset, await recentReels(d), d.id);
   }
   let voice: Variant["voice"] = null;
   try {
@@ -617,7 +619,7 @@ async function filmedReel(film: NonNullable<Variant["film"]>, spec: ReelSpec, se
 export async function countShots(draftId: number): Promise<number> {
   const { canFilm } = await import("../video/agnes");
   const film = canFilm() && !isMock() ? await toFilm(draftId) : null;
-  return film?.spec.style === "story" && film.d.look !== "pixel" ? (await shotsOf(film.best, film.spec)).length : 0;
+  return film?.spec.style === "story" && film.d.look !== "desk" && film.d.look !== "pixel" ? (await shotsOf(film.best, film.spec)).length : 0;
 }
 
 /** Asks for one shot. `busy` means ask again later (with its first frame, so that isn't drawn again), null that this one won't happen. */
@@ -666,8 +668,62 @@ async function fetchClips(v: Variant): Promise<(Uint8Array | null)[] | undefined
   }));
 }
 
+type Remote = Result & { fingerprint: string };
+type LoadedDraft = Awaited<ReturnType<typeof loadDraft>>;
+
+async function prepareSource(d: LoadedDraft, asset: ReelSpec) {
+  // `source` shows the article itself: its real site and headline, never the model's retelling.
+  const cited = d.sources[0];
+  for (const sc of asset.scenes) {
+    if (sc.show?.type !== "source") continue;
+    if (cited) sc.show.items = [domainOf(cited.url) ?? "source", clip(cited.title, 90)];
+    else delete sc.show;
+  }
+  if (asset.style === "story") asset.part = { n: (await earlierParts(d)).length + 1, of: PARTS };
+}
+
+async function applyEdition(d: LoadedDraft, asset: ReelSpec, edition: number) {
+    const { editorialDesign, editions } = await import("../video/classic/design");
+    if (!isClassic(d) || !editions[edition] || !["pending", "expired"].includes(d.status)) return false;
+    const design = asset.design;
+    asset.design = { ...editorialDesign(asset, [], d.id, edition), ...(design && { voices: design.voices, track: design.track }) };
+    return true;
+}
+
+function fingerprint(d: LoadedDraft, v: Variant, handle: string) {
+  return createHash("sha256").update(JSON.stringify([d.id, d.brand, handle, v.asset, v.voice])).digest("hex");
+}
+
+export async function queueDesk(request: string, draftId: number, redraw: boolean) {
+  const d = await loadDraft(draftId);
+  if (d.look !== "desk" || d.format !== "reel") return null;
+  const v = redraw ? d.variants[d.chosen] : [...d.variants].sort((a, b) => rank(b) - rank(a))[0];
+  if (v?.asset?.kind !== "reel" || (!redraw && v.assetUrl)) return null;
+  const { enqueue } = await import("../render/queue");
+  if (!process.env.BLOB_READ_WRITE_TOKEN) throw new Error("Cinematic Desk needs the configured public Blob store before rendering.");
+  const handle = handleOf(await getSettings(), d.brand);
+  if (!redraw) await prepareSource(d, v.asset);
+  const { timeline } = await import("../video/script");
+  const voice = v.voice;
+  const { stations, seconds } = timeline(v.asset, voice?.lengths.map(n => n / voice.rate));
+  const plan: import("../render/protocol").Plan = {
+    style: "desk", spec: v.asset, seed: draftId, handle, stations, seconds,
+    cues: [{ at: 0.18, sound: "swipe" }, ...[1.6, 1.75, 1.9, 2.08].map(at => ({ at, sound: "key" as const })),
+      ...stations.slice(1).map(s => ({ at: s.start, sound: s.kind === "end" ? "good" as const : "pop" as const }))],
+  };
+  return enqueue(request, draftId, fingerprint(d, v, handle), { plan, ...(voice && { voice: { url: voice.url, lengths: voice.lengths } }) });
+}
+
 /** Draws the reel into its variant: the video, its cover, and the name it ends with. Throws when it can't. */
-async function drawReel(d: Awaited<ReturnType<typeof loadDraft>>, v: Variant, spec: ReelSpec, handle: string) {
+async function drawReel(d: Awaited<ReturnType<typeof loadDraft>>, v: Variant, spec: ReelSpec, handle: string, remote?: Remote) {
+  if (d.look === "desk") {
+    if (!remote || remote.fingerprint !== fingerprint(d, v, handle)) {
+      throw new Error("Cinematic Desk needs a paired worker. Check /devices and Blob storage, then retry this reel.");
+    }
+    if (v.problems) v.problems = v.problems.filter(p => !p.startsWith("video failed to render:"));
+    Object.assign(v, { videoUrl: remote.videoUrl, assetUrl: remote.assetUrl, handle, voiceless: !v.voice });
+    return;
+  }
   const { renderReel } = await import("../video/render");
   const voice = v.film ? null : await recordedVoice(v);
   v.voiceless = !v.film && !voice;
@@ -692,18 +748,23 @@ export function needsRedraw(d: { look: Look | null }, v: Variant | undefined, ha
  * Draws a draft's reel again with its account's name on it. False when the draft was closed or moved
  * again meanwhile: whoever moved it has asked for its own.
  */
-export async function redrawReel(draftId: number): Promise<boolean> {
+export async function redrawReel(draftId: number, edition?: number, remote?: Remote): Promise<boolean> {
   const d = await loadDraft(draftId);
   const v = d.variants[d.chosen];
   if (v?.asset?.kind !== "reel") return false;
-  await drawReel(d, v, v.asset, handleOf(await getSettings(), d.brand));
+  const original = structuredClone(d.variants);
+  if (edition !== undefined) {
+    if (!await applyEdition(d, v.asset, edition)) return false;
+  }
+  await drawReel(d, v, v.asset, handleOf(await getSettings(), d.brand), remote);
   const [saved] = await db().update(schema.drafts).set({ variants: d.variants, assetUrl: v.assetUrl ?? null, updatedAt: new Date() })
-    .where(and(eq(schema.drafts.id, draftId), eq(schema.drafts.brand, d.brand), inArray(schema.drafts.status, ["pending", "approved", "expired"]))).returning({ id: schema.drafts.id });
+    .where(and(eq(schema.drafts.id, draftId), eq(schema.drafts.brand, d.brand), eq(schema.drafts.chosen, d.chosen),
+      eq(schema.drafts.variants, original), inArray(schema.drafts.status, edition === undefined ? ["pending", "approved", "expired"] : ["pending", "expired"]))).returning({ id: schema.drafts.id });
   return !!saved;
 }
 
 /** Stage 6: best variant first, source link, images, hand over for approval. */
-export async function finishDraft(draftId: number) {
+export async function finishDraft(draftId: number, remote?: Remote) {
   const d = await loadDraft(draftId);
   const s = await getSettings();
   const handle = handleOf(s, d.brand);
@@ -724,15 +785,8 @@ export async function finishDraft(draftId: number) {
     if (!v.asset || v.assetUrl) continue;
     if (v.asset.kind === "reel") {
       try {
-        // `source` shows the article itself: its real site and headline, never the model's retelling.
-        const cited = d.sources[0];
-        for (const sc of v.asset.scenes) {
-          if (sc.show?.type !== "source") continue;
-          if (cited) sc.show.items = [domainOf(cited.url) ?? "source", clip(cited.title, 90)];
-          else delete sc.show;
-        }
-        if (v.asset.style === "story") v.asset.part = { n: (await earlierParts(d)).length + 1, of: PARTS };
-        await drawReel(d, v, v.asset, handle);
+        await prepareSource(d, v.asset);
+        await drawReel(d, v, v.asset, handle, remote);
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e);
         await log("video", `reel render failed: ${why}`, { level: "error" });

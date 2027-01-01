@@ -3,10 +3,50 @@
 An autopilot for a developer's X account, with you in the loop. It researches what's trending in dev,
 writes posts in **your** voice, makes code/list/compare images, and sends each draft to **Telegram** and a
 **web dashboard** for approval. It posts at your slot, tracks how each post did, and learns which
-topics and formats work for you. **It runs at $0**: posting goes through Buffer's free plan or through you.
+topics and formats work for you. Free operation depends on provider limits and hosting eligibility.
 
 > Nothing here can guarantee virality. The app raises the odds by building around what X's open-sourced ranker
 > (xai-org/x-algorithm) actually rewards, and by learning from your own numbers.
+
+## Review and publish
+
+- In Telegram, open /accounts to see connections, /new to draft for an account, or /add followed by your own copy.
+- Open /drafts to filter the review queue by account. On a draft, switch accounts first, then select networks. Moving resets the previous network selection. Confirm the account and networks on the final button. Existing automatic posting rules still apply.
+- In the dashboard, choose an account in Drafts to filter content and preselect it in both creation forms. Checked networks show where the post will go. Reset to defaults restores the account rules.
+- Open /usage in Telegram or API usage on the dashboard for UTC counters across accounts. Daily language model input and output counts start when this version handles calls. In Telegram, use `/usage 123` for draft #123 across its metered workflow steps and redraws. Tokens come from successful AI SDK generation results. The draft total excludes planning and research before writing, speech synthesis and embeddings. Counts can be incomplete if providers omit usage or a counter write fails.
+
+### Three credentials per service
+
+Use the server variables in [.env.example](.env.example). Slot 1 keeps the original name, for example `GROQ_API_KEY`. Add `GROQ_API_KEY_2` and `GROQ_API_KEY_3` for other authorized credentials. Leave unused values empty. Set the values in the Vercel project environment and redeploy, or use an ignored `.env.local` locally. Never paste keys into Telegram. Check configured slots with `/keys` or Dashboard → API usage. These show configuration only. A successful request verifies access.
+
+- Draft steps distribute work by draft ID across distinct configured keys for each service. Shared requests without a draft choose a key independently. Provider limits can be shared across keys. Model cooldowns apply across slots and the existing provider fallback order remains in effect.
+- For Modal, match each ID to its secret with the same suffix, for example `MODAL_TOKEN_ID_2` and `MODAL_TOKEN_SECRET_2`. Each workspace needs the deployed `reel-film` application. Keep Modal and Agnes slots unchanged until their jobs finish. The monthly film budget remains shared across slots. Check actual spend in the provider dashboards.
+- For Buffer, choose the channel on Dashboard → Accounts. The app uses its saved connection for publishing. The numbered slots do not change the destination. Named and dashboard connections still work.
+- In `/usage`, additional slots appear as #2 and #3. The original slot keeps the existing provider name. Named and dashboard Buffer connections share the base Buffer counter. Monid shares one tool budget across slots.
+
+### Cinematic Desk on paired devices
+
+Choose Cinematic Desk in the reel style menu for an information account. The worker animates a physical laptop and keyboard, a title, action cards and timed captions. It encodes H.264 and AAC at 720×1280 and 60 frames per second. The same code runs in Chrome on a Mac and in a compatible foreground browser. Classic continues to render on Vercel with no paired devices or Modal tokens. Desk uses the existing public Vercel Blob store. Anyone with a file link can view it.
+
+1. Deploy with the database migration `0010_render_devices` and the public store's `BLOB_READ_WRITE_TOKEN`. The production Vercel build already runs migrations. Refresh Telegram commands via the existing setup endpoint. Keep dry run enabled while testing.
+2. Send `/devices` to the private bot. Choose **Add device**. Each code lasts ten minutes and works once. A paired device can read unpublished work and produce media for your posting pipeline. Only pair devices you trust. Existing approval and automatic posting rules still apply.
+3. For a Mac, download the worker from Dashboard → Render devices, send `/worker` in your private Telegram chat, or tap Download Mac worker under `/devices`. Both paths serve the same verified ZIP from PostgreSQL. To rebuild from source run `pnpm worker:pack`, then `pnpm db:migrate` to install and verify the package locally. Include the archive in `worker-assets` and its generated digest in `lib/render/package-id.ts` in each release. Production builds install it automatically. Unzip it on the destination Mac and keep the folder in a permanent location. With Google Chrome and Node 22+ installed, run `npm install`, then `npm run pair` in that folder. Enter the deployed HTTPS URL, a device name and the code. Use `npm start` for a terminal session or `npm run background` for a macOS login agent. Stop the agent with `npm stop`. Run one worker per Mac. No inbound ports or shared API keys are needed.
+4. For an iPhone, sign in to the dashboard in Safari, open **Render devices**, give the browser a name and enter its own code. Tap **Start worker · render next** after the script and narration are ready. Keep the page visible, the screen unlocked and the phone connected. The browser checks for H.264 and AAC encoding before accepting work. It renders one job per tap. Mobile browser support and memory vary. Use a Mac for unattended work.
+5. Choose **Auto** in `/devices` to give work to online devices, or choose **Use** beside one device to reserve new work for it. Request a reel with Cinematic Desk from Telegram. Tap **Refresh** for progress. Each Mac checks every 30 seconds when idle. An active browser checks every ten seconds. Each idle Mac generates about 2,880 requests per day. Stop unused workers to limit hosting and database usage.
+
+A device renews its claim every 20 seconds. After two minutes without a renewal another worker may pick up the job. A late result cannot replace a newer one. Pausing a device releases its claim. Pausing the queue prevents new claims and lets active jobs finish. After three failed claims or 45 minutes, use Retry Cinematic Desk on the draft card. In Auto mode with no online device, the draft is saved for retry immediately. Pairing and starting a worker does not publish a post.
+
+The worker uploads the MP4 and PNG with short-lived, job-specific upload credentials. Their URLs come from the configured store. Remove a device in Telegram to revoke its worker token. For a Mac, also stop its login agent. The token is stored in `~/.x-handler-worker/device.json` on a Mac or in the paired browser's local storage. Rebuild and redistribute the worker when you change the Desk scene format.
+
+### Desk animation preview
+
+The original local candle preview uses fixed assets, timing and reference audio. Cinematic Desk reuses its 3D stage and hardware animation with your script, generated backing track and optional narration. Reference audio and product photographs stay out of the deployment.
+
+### Classic video styles
+
+Open [the local comparison gallery](samples/editions/index.html) in a browser to compare 16 music-backed versions of the same developer tip. Run `pnpm tsx scripts/classic.ts` to regenerate the MP4s. The renderer downloads open fonts. No publishing credentials are needed.
+
+New Classic reels rotate through the 16 palette and layout combinations. On an unapproved Classic card in Telegram, choose **Classic · Change style** and a number to redraw the same script. The existing video remains in place until the replacement finishes. The graphics within each scene depend on the script.
 
 ## How it works
 
@@ -117,6 +157,7 @@ daily plan's reels and when nothing is picked. "Regenerate" keeps the style.
 
 | Style | What it looks like | Made on | Takes |
 |---|---|---|---|
+| 💻 Cinematic Desk | animated laptop, keyboard and action cards | paired Mac or browser | up to 45 min |
 | ✨ Classic (default) | flat motion graphics, with real photos in explainers (`lib/video/classic/`) | Vercel | about 5 min |
 | 🧸 3D sets | round 3D characters on 3D sets (`lib/video/render.ts`) | Vercel | about 5 min |
 | 🎬 3D actors | two of the seven 3D characters act a skit (`tools/film/cast/`) | Modal | about 15 min |
@@ -195,7 +236,7 @@ fastest way to get a new account locked. The app never does it.
 3. Set APP_URL to your dashboard URL, SESSION_SECRET, TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to your private chat ID. Start a private chat with the bot. Choose Send login link to Telegram on the login page and open the link within five minutes. This works directly through the bot API. With the webhook configured, /login also sends a link. TELEGRAM_BOT_USERNAME enables the Open Telegram shortcut.
    Copy every variable from `.env.example` into Vercel → Settings → Environment Variables. Keep `DRY_RUN=1` at first.
 4. Run migrations: `vercel env pull .env.local && pnpm db:migrate`.
-5. Check every key: `pnpm smoke`. It shows which posting mode is active and checks Buffer's connection to your X channel. (With X API keys, `pnpm smoke --write` also posts and deletes a test tweet.) `pnpm llm:check` runs every structured LLM call against each provider on its own, which catches a schema one provider rejects.
+5. Run a connectivity check with `pnpm smoke`. It shows which posting mode is active and checks Buffer's connection to your X channel. (With X API keys, `pnpm smoke --write` also posts and deletes a test tweet.) `pnpm llm:check` runs every structured LLM call against each provider on its own, which catches a schema one provider rejects.
 6. Deploy, then register the webhook once:
    `curl -H "Authorization: Bearer $CRON_SECRET" https://<your-app>.vercel.app/api/setup`
 7. In Telegram, send `/start` to your bot and answer the 12-question voice interview (voice notes work).

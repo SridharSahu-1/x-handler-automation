@@ -44,6 +44,12 @@ const msg = (text: string, chatId = OWNER) => ({
     ...(text.startsWith("/") ? { entities: [{ type: "bot_command" as const, offset: 0, length: text.split(" ")[0].length }] } : {}),
   },
 });
+function confirmation() {
+  const markup = sent.findLast(x => x.method === "editMessageReplyMarkup")?.payload.reply_markup as { inline_keyboard: { callback_data: string }[][] };
+  const data = markup.inline_keyboard[0][0].callback_data;
+  expect(data).toMatch(/^(ap|pn):[0-9]+:[a-f0-9]+$/);
+  return data;
+}
 const lastText = () => String(sent.at(-1)?.payload.text ?? sent.at(-1)?.payload.caption ?? "");
 /** The last message in the chat, after a tap (which is also answered with a toast). */
 const lastReply = () => String(sent.findLast((x) => x.method === "sendMessage")?.payload.text ?? "");
@@ -62,6 +68,27 @@ describe("telegram bot", () => {
     expect(sent.length).toBe(before);
     const { getSettings } = await import("@/lib/settings");
     expect((await getSettings()).paused).toBe(false);
+  });
+
+  it("delivers the stored Mac worker from /worker and the private device panel", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { installWorker } = await import("@/lib/render/package");
+    const archive = await readFile("worker-assets/render-worker.zip");
+    await installWorker(archive);
+    const before = sent.length;
+    await bot.handleUpdate(msg("/worker", 999));
+    expect(sent.length).toBe(before);
+    await bot.handleUpdate(msg("/devices"));
+    expect(JSON.stringify(sent.at(-1)?.payload.reply_markup)).toContain("device:download");
+    await bot.handleUpdate(msg("/worker"));
+    await bot.handleUpdate({ update_id: uid++, callback_query: { id: "1", chat_instance: "1", data: "device:download", from: { id: OWNER, is_bot: false, first_name: "me" }, message: msg("x").message } } as never);
+    const docs = sent.slice(before).filter(s => s.method === "sendDocument");
+    expect(docs).toHaveLength(2);
+    for (const doc of docs) {
+      const file = doc.payload.document as { filename: string; toRaw(): Promise<Uint8Array> };
+      expect(file.filename).toBe("render-worker.zip");
+      expect(Buffer.from(await file.toRaw()).equals(archive)).toBe(true);
+    }
   });
 
   describe("starting a reel", () => {
@@ -284,7 +311,10 @@ describe("telegram bot", () => {
       callback_query: { id: `cb${uid}`, chat_instance: "x", from: { id: OWNER, is_bot: false, first_name: "me" }, data, message: { message_id: 1, date: 0, chat: { id: OWNER, type: "private", first_name: "me" } } },
     });
     await bot.handleUpdate(cb(`ap:${d.id}`) as never);
-    await bot.handleUpdate(cb(`ap:${d.id}`) as never);
+    const confirm = confirmation();
+    expect((await db().select().from(schema.posts)).some(p => p.draftId === d.id)).toBe(false);
+    await bot.handleUpdate(cb(confirm) as never);
+    await bot.handleUpdate(cb(confirm) as never);
     const posts = await db().select().from(schema.posts);
     expect(posts.filter((p) => p.draftId === d.id).length).toBe(1);
     const answers = sent.filter((s) => s.method === "answerCallbackQuery").map((s) => s.payload.text);
@@ -297,6 +327,45 @@ describe("telegram bot", () => {
     callback_query: { id: `cb${uid}`, chat_instance: "x", from: { id: OWNER, is_bot: false, first_name: "me" }, data, message: { message_id: 1, date: 0, chat: { id: OWNER, type: "private", first_name: "me" } } },
   });
 
+  it("opens Classic drafts and redraws the selected edition without publishing", async () => {
+    const { db, schema } = await import("@/lib/db");
+    const { start } = await import("workflow/api");
+    const [d] = await db().insert(schema.drafts).values({
+      status: "pending", format: "reel", look: "classic",
+      variants: [{ text: "One script", asset: { kind: "reel", style: "explainer", hook: "Start", hookIcon: "code",
+        narrator: "male", scenes: [], end: "End", endIcon: "code", endVoice: "male" } }],
+    }).returning();
+    await bot.handleUpdate(msg("/drafts"));
+    expect(JSON.stringify(sent.at(-1)?.payload.reply_markup)).toContain(`review:${d.id}`);
+    await bot.handleUpdate(cbq(`style:${d.id}`) as never);
+    const menu = sent.findLast(x => x.method === "editMessageReplyMarkup");
+    expect(JSON.stringify(menu?.payload.reply_markup)).toContain(`style:${d.id}:15`);
+    await bot.handleUpdate(cbq(`style:${d.id}:15`) as never);
+    expect(start).toHaveBeenLastCalledWith(expect.any(Function), [d.id, 15]);
+    vi.stubEnv("GROQ_API_KEY_3", "test-private-value");
+    try {
+      await bot.handleUpdate(msg("/keys"));
+      expect(lastText()).toContain("#3");
+      expect(lastText()).not.toContain("test-private-value");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await bot.handleUpdate(msg("/usage"));
+    expect(lastText()).toContain("API usage");
+  });
+
+  it("rejects a confirmation after the content changes", async () => {
+    const { db, schema } = await import("@/lib/db");
+    const { editDraft, getDraft } = await import("@/lib/actions/drafts");
+    const [d] = await db().insert(schema.drafts).values({ status: "pending", variants: [{ text: "old copy" }] }).returning();
+    await bot.handleUpdate(cbq(`pn:${d.id}`) as never);
+    const data = confirmation();
+    await editDraft(d.id, "revised copy");
+    await bot.handleUpdate(cbq(data) as never);
+    expect(lastReply()).toContain("changed");
+    expect((await getDraft(d.id))?.status).toBe("pending");
+  });
+
   it("allows an expired draft with a stale hook to post exactly once", async () => {
     const { db, schema } = await import("@/lib/db");
     const { resumeHook } = await import("workflow/api");
@@ -304,7 +373,10 @@ describe("telegram bot", () => {
     const before = vi.mocked(resumeHook).mock.calls.length;
     const [d] = await db().insert(schema.drafts).values({ status: "expired", hookToken: "old-hook", scheduledFor: new Date(0), variants: [{ text: "missed yesterday, still worth posting" }] }).returning();
     await bot.handleUpdate(cbq(`pn:${d.id}`) as never);
-    await bot.handleUpdate(cbq(`pn:${d.id}`) as never);
+    const confirm = confirmation();
+    expect((await db().select().from(schema.posts)).some(p => p.draftId === d.id)).toBe(false);
+    await bot.handleUpdate(cbq(confirm) as never);
+    await bot.handleUpdate(cbq(confirm) as never);
     expect((await getDraft(d.id))?.status).toBe("posted");
     expect((await db().select().from(schema.posts)).filter((p) => p.draftId === d.id)).toHaveLength(1);
     expect(vi.mocked(resumeHook).mock.calls).toHaveLength(before);
@@ -320,6 +392,7 @@ describe("telegram bot", () => {
       const [d] = await db().insert(schema.drafts).values({ status: "expired", variants: [{ text: "late manual post", assetUrl: "https://example.com/late.png" }] }).returning();
       const before = sent.length;
       await bot.handleUpdate(cbq(`pn:${d.id}`) as never);
+      await bot.handleUpdate(cbq(confirmation()) as never);
       const out = sent.slice(before);
       expect(out.some((s) => s.method === "sendDocument")).toBe(true);
       expect(out.some((s) => String(s.payload.text).includes("late manual post") && JSON.stringify(s.payload.reply_markup).includes("intent/post"))).toBe(true);
@@ -474,5 +547,21 @@ describe("telegram bot", () => {
     expect(f).not.toHaveBeenCalled();
     f.mockRestore();
     expect(lastText()).toContain("x.com/settings/profile");
+  });
+
+  it("reports tokens separately for concurrent drafts and adds redraws", async () => {
+    const { meterDraft, recordTokens } = await import("@/lib/llm/meter");
+    const { draftTokenReport } = await import("@/lib/usage");
+    await Promise.all([71, 72].map(id => meterDraft(id, async () => {
+      await Promise.resolve();
+      await recordTokens("gemini", { inputTokens: id, outputTokens: 5 });
+    })));
+    await meterDraft(71, () => recordTokens("gemini", { inputTokens: 10, outputTokens: 2 }));
+    await meterDraft(71, () => recordTokens("groq", { inputTokens: 1, outputTokens: 1 }));
+    await recordTokens("gemini", { inputTokens: 999 });
+    expect(await draftTokenReport(72)).toEqual({input: 72, output: 5});
+    await bot.handleUpdate(msg("/usage 71"));
+    expect(lastText()).toContain("90 reported tokens");
+    expect(lastText()).toContain("82 input · 8 output");
   });
 });

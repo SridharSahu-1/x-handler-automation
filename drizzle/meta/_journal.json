@@ -71,6 +71,20 @@
       "when": 1798571697465,
       "tag": "0009_connections",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798829566474,
+      "tag": "0010_render_devices",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798831507464,
+      "tag": "0011_worker_packages",
+      "breakpoints": true
     }
   ]
 }

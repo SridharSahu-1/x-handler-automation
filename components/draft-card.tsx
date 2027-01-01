@@ -11,7 +11,7 @@ import { decideAction, moveDraftAction, pickVariant, saveEdit, setDestinationsAc
 
 type Draft = typeof drafts.$inferSelect;
 
-export function DraftCard({ d, accounts, name, networks }: { d: Draft; accounts: AccountView[]; name: string; /** Every network its account is connected to. */ networks: Service[] }) {
+export function DraftCard({ d, accounts, name, networks, defaults }: { defaults: Service[]; d: Draft; accounts: AccountView[]; name: string; /** Every network its account is connected to. */ networks: Service[] }) {
   const v = d.variants[d.chosen];
   const [text, setText] = useState(joinThread(draftParts(d)));
   const [msg, setMsg] = useState("");
@@ -29,7 +29,7 @@ export function DraftCard({ d, accounts, name, networks }: { d: Draft; accounts:
         <Badge tone={d.status}>{d.status}</Badge>
         <span>{name}</span>·<span>{d.format}</span>
         {d.scheduledFor && <span>· slot {new Date(d.scheduledFor).toLocaleString()}</span>}
-        <span>· {d.destinations?.map(s => SERVICE_NAMES[s]).join(", ") ?? "Account defaults"}</span>
+        <span>· {(d.destinations ?? defaults).map(s => SERVICE_NAMES[s]).join(", ") || "Choose networks"}</span>
         <span className="ml-auto">{new Date(d.createdAt).toLocaleString()}</span>
       </header>
       {d.error && <p className="mb-2 text-xs text-red-500">{d.error}</p>}
@@ -39,7 +39,7 @@ export function DraftCard({ d, accounts, name, networks }: { d: Draft; accounts:
           {d.variants.map((x, i) => (
             <button
               key={i}
-              disabled={!live || pending}
+              disabled={!live || pending || text !== saved}
               onClick={() =>
                 start(async () => {
                   await pickVariant(d.id, i);
@@ -84,7 +84,7 @@ export function DraftCard({ d, accounts, name, networks }: { d: Draft; accounts:
             </div>
           </div>
           <div className="space-y-2">
-            {parts.map((p, i) => <TweetPreview key={i} text={p} image={i === 0 ? v?.assetUrl ?? null : null} video={i === 0 ? v?.videoUrl ?? null : null} />)}
+            {parts.map((p, i) => <TweetPreview name={name} key={i} text={p} image={i === 0 ? v?.assetUrl ?? null : null} video={i === 0 ? v?.videoUrl ?? null : null} />)}
           </div>
         </div>
       )}
@@ -93,19 +93,19 @@ export function DraftCard({ d, accounts, name, networks }: { d: Draft; accounts:
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           <label className="flex items-center gap-2">
             Account
-            <select className="rounded-lg border border-line bg-bg px-2 py-1 text-sm" disabled={pending} value={d.brand} onChange={(e) => { const to = e.target.value; run(() => moveDraftAction(d.id, to)); }}>
+            <select className="rounded-lg border border-line bg-bg px-2 py-1 text-sm" disabled={pending || text !== saved} value={d.brand} onChange={(e) => { const to = e.target.value; run(() => moveDraftAction(d.id, to)); }}>
               {!accounts.some((a) => a.id === d.brand) && <option value={d.brand}>{name}</option>}
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>
-          <WhereTo d={d} pending={pending} options={networks.filter((n) => n !== "instagram" || v?.assetUrl || v?.videoUrl)} onSave={(to) => run(() => setDestinationsAction(d.id, to))} />
+          <WhereTo d={d} defaults={defaults} pending={pending || text !== saved} options={networks.filter((n) => n !== "instagram" || v?.assetUrl || v?.videoUrl)} onSave={(to) => run(() => setDestinationsAction(d.id, to))} />
         </div>
       )}
 
       {live && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="primary" disabled={pending} onClick={() => run(() => decideAction(d.id, { action: "approve" }))}>{d.status === "expired" || !d.hookToken ? "Approve and post" : "Approve for slot"}</Button>
-          <Button disabled={pending} onClick={() => run(() => decideAction(d.id, { action: "approve", now: true }))}>Post now</Button>
+          <Button variant="primary" disabled={pending || text !== saved} onClick={() => run(() => decideAction(d.id, { action: "approve" }))}>{d.status === "expired" || !d.hookToken ? "Approve and post" : "Approve for slot"}</Button>
+          <Button disabled={pending || text !== saved} onClick={() => run(() => decideAction(d.id, { action: "approve", now: true }))}>Post now</Button>
           <Button disabled={pending} onClick={() => run(() => decideAction(d.id, { action: "regen", reason: "boring", note: "Boring / obvious. Needs a sharper angle." }))}>Regenerate</Button>
           <Button disabled={pending} onClick={() => run(() => decideAction(d.id, { action: "regen", reason: "topic", note: "Wrong topic for this account." }))}>New topic</Button>
           <Button variant="danger" disabled={pending} onClick={() => run(() => decideAction(d.id, { action: "skip" }))}>Skip</Button>
@@ -130,29 +130,33 @@ export function DraftCard({ d, accounts, name, networks }: { d: Draft; accounts:
 }
 
 /** The networks this one draft goes to: the account's usual ones, or exactly those ticked. */
-function WhereTo({ d, options, pending, onSave }: { d: Draft; options: Service[]; pending: boolean; onSave: (to: Service[] | null) => void }) {
+function WhereTo({ d, defaults, options, pending, onSave }: { defaults: Service[]; d: Draft; options: Service[]; pending: boolean; onSave: (to: Service[] | null) => void }) {
   if (!options.length) return <span className="text-xs text-muted">Not connected yet: set it up on the Accounts page.</span>;
-  const chosen = d.destinations;
+  const chosen = d.destinations ?? defaults;
   return (
     <fieldset className="flex flex-wrap items-center gap-3" disabled={pending}>
       <legend className="sr-only">Where it is posted</legend>
-      <label className="flex items-center gap-1.5"><input type="checkbox" checked={!chosen} onChange={() => onSave(chosen ? null : options)} /> Usual networks</label>
-      {chosen && options.map((n) => (
-        <label key={n} className="flex items-center gap-1.5">
-          <input type="checkbox" checked={chosen.includes(n)} disabled={chosen.length === 1 && chosen[0] === n} onChange={() => onSave(chosen.includes(n) ? chosen.filter((x) => x !== n) : [...chosen, n])} /> {SERVICE_NAMES[n]}
+      <span className="text-muted">Post to</span>
+      {options.map(n => (
+        <label key={n} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2 has-checked:border-accent">
+          <input type="checkbox" checked={chosen.includes(n)} disabled={chosen.length === 1 && chosen[0] === n}
+            onChange={() => onSave(chosen.includes(n) ? chosen.filter(x => x !== n) : [...chosen, n])} />
+          {SERVICE_NAMES[n]}
         </label>
       ))}
+      {d.destinations ? <button className="text-xs underline" onClick={() => onSave(null)}>Reset to defaults</button>
+        : <span className="text-xs text-muted">Account defaults</span>}
     </fieldset>
   );
 }
 
-function TweetPreview({ text, image, video }: { text: string; image: string | null; video: string | null }) {
+function TweetPreview({ name, text, image, video }: { name: string; text: string; image: string | null; video: string | null }) {
   return (
     <div className="rounded-xl border border-line bg-bg p-3">
       <div className="flex gap-3">
         <div className="h-10 w-10 shrink-0 rounded-full bg-stone-500/30" />
         <div className="min-w-0">
-          <div className="text-sm"><span className="font-semibold">You</span> <span className="text-muted">@you · now</span></div>
+          <div className="text-sm"><span className="font-semibold">{name}</span> <span className="text-muted">· Preview</span></div>
           <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-snug">{text}</p>
           {video && <video src={video} poster={image ?? undefined} controls playsInline preload="none" className="mt-2 max-h-[32rem] rounded-2xl border border-line" />}
           {image && !video && (

@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "worker": "tsx scripts/render-worker.ts",
+    "worker:pack": "node scripts/build-worker.mjs",
     "dev": "next dev",
     "build": "next build",
     "vercel-build": "if [ \"$VERCEL_ENV\" = production ]; then pnpm db:migrate; fi && next build",

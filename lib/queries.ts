@@ -23,8 +23,8 @@ export function latestMetrics<T extends { postId: number; fetchedAt: Date }>(row
   return m;
 }
 
-export async function draftsList(limit = 30) {
-  return db().select().from(schema.drafts).orderBy(desc(schema.drafts.id)).limit(limit);
+export async function draftsList(limit = 30, brand?: string) {
+  return db().select().from(schema.drafts).where(brand ? eq(schema.drafts.brand, brand) : undefined).orderBy(desc(schema.drafts.id)).limit(limit);
 }
 
 export async function postsWithMetrics(limit = 100) {

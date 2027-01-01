@@ -1,3 +1,7 @@
+import { readWav } from "./wave";
+export { readWav, unpackVoice } from "./wave";
+import { account, metric } from "../api-accounts";
+import { trackedFetch } from "../usage";
 import { createGoogleGenerativeAI, type GoogleSpeechModelOptions } from "@ai-sdk/google";
 import { generateSpeech } from "ai";
 import type { ReelSpec } from "../db/schema";
@@ -33,12 +37,6 @@ export function packVoice(v: Voice): { bytes: Uint8Array; lengths: number[] } {
   for (const l of v.lines) { all.set(l, at); at += l.length; }
   return { bytes: wav(all, v.rate), lengths: v.lines.map((l) => l.length) };
 }
-export function unpackVoice(bytes: Uint8Array, lengths: number[]): Voice {
-  const { rate, pcm } = readWav(bytes);
-  let at = 0;
-  return { rate, lines: lengths.map((n) => pcm.slice(at, (at += n))) };
-}
-
 const DEVANAGARI = /[\u0900-\u097f]/;
 
 /**
@@ -81,12 +79,12 @@ async function rate(take: { rate: number; pcm: Float32Array }, script: string[])
 
 /** Speaks the script and keeps the best take, or returns null (the reel then has music only). A missing voice never costs you the reel. */
 export async function speak(spec: ReelSpec): Promise<Voice | null> {
-  const apiKey = optionalEnv("GOOGLE_GENERATIVE_AI_API_KEY");
-  if (isMock() || !apiKey) return null;
+  const a = account("gemini");
+  if (isMock() || !a) return null;
   const written = spokenLines(spec);
   const said = await forTheEar(written.map((l) => l.text));
   const lines = written.map((l, i) => ({ ...l, text: said[i] }));
-  const google = createGoogleGenerativeAI({ apiKey });
+  const google = createGoogleGenerativeAI({ apiKey: a.key, fetch: trackedFetch(metric("gemini-voice", a.slot)) });
   const names = spec.design?.voices ?? VOICES;
   const speakers = [...new Set(lines.map((l) => l.voice))];
   const models = (optionalEnv("GEMINI_TTS_MODEL") ?? DEFAULT_MODELS).split(",").map((x) => x.trim()).filter(Boolean);
@@ -133,27 +131,6 @@ export async function speak(spec: ReelSpec): Promise<Voice | null> {
 }
 
 /** 16-bit PCM WAV → mono samples in -1..1. */
-export function readWav(bytes: Uint8Array): { rate: number; pcm: Float32Array } {
-  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const tag = (o: number) => String.fromCharCode(...bytes.subarray(o, o + 4));
-  if (bytes.length < 44 || tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("voice model didn't return a WAV file");
-  let rate = 0, channels = 1, bits = 16;
-  for (let o = 12; o + 8 <= bytes.length; ) {
-    // Streamed WAVs carry a placeholder size: never trust it past the end of the file.
-    const size = Math.min(v.getUint32(o + 4, true), bytes.length - o - 8);
-    if (tag(o) === "fmt ") {
-      channels = v.getUint16(o + 10, true); rate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true);
-    } else if (tag(o) === "data") {
-      if (bits !== 16 || !rate) throw new Error(`unsupported WAV (${bits}-bit, ${rate} Hz)`);
-      const pcm = new Float32Array(Math.floor(size / 2 / channels));
-      for (let i = 0; i < pcm.length; i++) pcm[i] = v.getInt16(o + 8 + i * 2 * channels, true) / 32768;
-      return { rate, pcm };
-    }
-    o += 8 + size + (size % 2);
-  }
-  throw new Error("WAV has no audio data");
-}
-
 const HOP = 0.02;
 
 /** Loudness every 20 ms, against the clip's own loud parts. */

@@ -1,5 +1,5 @@
 import { takeBudget } from "../usage";
-import { optionalEnv } from "../env";
+import { account, accounts } from "../api-accounts";
 import { log } from "../log";
 
 /**
@@ -13,13 +13,13 @@ const API = "https://api.monid.ai/v1";
 const MONID_LIMITS = { hour: 45, day: 185 };
 const TERMINAL = new Set(["COMPLETED", "FAILED", "BLOCKED", "STOPPED", "TIMED_OUT"]);
 
-export const hasMonid = () => !!optionalEnv("MONID_API_KEY");
+export const hasMonid = () => !!accounts("monid").length;
 
 type Run = { runId?: string; status?: string; output?: unknown; providerResponse?: { httpStatus?: number }; message?: string; reason?: string };
 
 /** Runs a free tool and waits for it (most finish in a few seconds). Null when there's no result. */
 export async function monidFree<T>(endpoint: string, input: Record<string, unknown>, opts: { waitMs?: number } = {}): Promise<T | null> {
-  const key = optionalEnv("MONID_API_KEY");
+  const key = account("monid")?.key;
   if (!key) return null;
   if (!(await takeBudget("monid", MONID_LIMITS))) {
     await log("monid", `skipped ${endpoint}: free-tier budget for this hour/day is used up`, { level: "warn" });

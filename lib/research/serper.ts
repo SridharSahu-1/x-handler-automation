@@ -1,12 +1,14 @@
-import { optionalEnv } from "../env";
+import { trackedFetch } from "../usage";
+import { accounts, account, metric } from "../api-accounts";
 import type { SearchProvider } from "./types";
 
-export const serper: SearchProvider | null = optionalEnv("SERPER_API_KEY")
+export const serper: SearchProvider | null = accounts("serper").length
   ? async (query, { days = 7, max = 6 }) => {
       const tbs = days <= 1 ? "qdr:d" : days <= 7 ? "qdr:w" : "qdr:m";
-      const res = await fetch("https://google.serper.dev/search", {
+      const a = account("serper")!;
+      const res = await trackedFetch(metric("serper", a.slot))("https://google.serper.dev/search", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": process.env.SERPER_API_KEY! },
+        headers: { "content-type": "application/json", "x-api-key": a.key },
         body: JSON.stringify({ q: query, num: max, tbs }),
       });
       if (!res.ok) throw new Error(`serper ${res.status}: ${await res.text()}`);

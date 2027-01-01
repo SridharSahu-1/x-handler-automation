@@ -9,6 +9,7 @@ export { FORMATS, CORE_FORMATS, type Format } from "./formats";
 
 export type Settings = {
   paused: boolean;
+  renderMode?: "server" | "auto" | "paused" | number;
   pillars: string[];
   /** Fixed posting times (HH:mm, your timezone). Empty = the app picks the best times and keeps learning. */
   fixedSlots: string[];

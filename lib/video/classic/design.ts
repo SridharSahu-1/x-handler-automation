@@ -85,3 +85,23 @@ export function designFor(spec: ReelSpec, recent: ReelSpec[], seed: number): Ree
     },
   };
 }
+
+// Four editorial layouts, each with four colour treatments.
+const layouts = [
+  { opening: "poster", ending: "banner", titles: "left", captions: "underline", backdrop: "plain", cuts: "slide" },
+  { opening: "banner", ending: "stage", titles: "tag", captions: "pill", backdrop: "grid", cuts: "push" },
+  { opening: "stage", ending: "poster", titles: "centre", captions: "plain", backdrop: "dots", cuts: "lift" },
+  { opening: "poster", ending: "stage", titles: "left", captions: "marker", backdrop: "stripes", cuts: "zoom" },
+];
+export const editions = ["press", "sky", "mint", "clay"].flatMap((_, row) =>
+  layouts.map((layout, column) => ({
+    ...layout, palette: ["press", "sky", "mint", "clay"][(row + column) % 4],
+  }))
+);
+
+export function editorialDesign(spec: ReelSpec, recent: ReelSpec[], seed: number, index?: number): ReelDesign {
+  const last = recent[0]?.design;
+  const previous = editions.findIndex(e => e.palette === last?.palette && e.backdrop === last.backdrop);
+  const next = index ?? (previous < 0 ? seed : previous + 1) % editions.length;
+  return { ...designFor(spec, recent, seed), ...editions[next], staging: "graphics" };
+}

@@ -113,7 +113,9 @@ export async function publishDraft(draftId: number): Promise<number | null> {
   const blocked = await notReady(d.brand, mediaOf(v), d.destinations);
   if (blocked) throw new Error(blocked);
   const [claimed] = await db().update(schema.drafts).set({ status: "posting", updatedAt: new Date() })
-    .where(and(eq(schema.drafts.id, draftId), inArray(schema.drafts.status, ["pending", "approved", "expired"]), d.destinations ? eq(schema.drafts.destinations, d.destinations) : isNull(schema.drafts.destinations)))
+    .where(and(eq(schema.drafts.id, draftId), eq(schema.drafts.brand, d.brand), eq(schema.drafts.chosen, d.chosen),
+      eq(schema.drafts.variants, d.variants), d.editedText === null ? isNull(schema.drafts.editedText) : eq(schema.drafts.editedText, d.editedText),
+      inArray(schema.drafts.status, ["pending", "approved", "expired"]), d.destinations ? eq(schema.drafts.destinations, d.destinations) : isNull(schema.drafts.destinations)))
     .returning({ id: schema.drafts.id });
   if (!claimed) return null;
   const content = contentOf(d);
@@ -188,7 +190,7 @@ export async function setDestinations(id: number, selected: Service[] | null) {
   const error = await notReady(d.brand, mediaOf(d.variants[d.chosen]), selected);
   if (error) return error;
   const [saved] = await db().update(schema.drafts).set({ destinations: selected, updatedAt: new Date() })
-    .where(and(eq(schema.drafts.id, id), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
+    .where(and(eq(schema.drafts.id, id), eq(schema.drafts.brand, d.brand), eq(schema.drafts.chosen, d.chosen), inArray(schema.drafts.status, ["pending", "approved", "expired"])))
     .returning();
   return saved ? "Destinations saved." : "This draft is closed.";
 }

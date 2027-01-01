@@ -34,9 +34,12 @@ export async function notify(html: string, keyboard?: InlineKeyboard) {
 
 export function draftKeyboard(d: typeof drafts.$inferSelect) {
   const kb = new InlineKeyboard();
-  d.variants.forEach((_, i) => kb.text(i === d.chosen && !d.editedText ? `• ${i + 1} •` : `${i + 1}`, `pk:${d.id}:${i}`));
+  if (d.look === "desk" && !d.variants[d.chosen]?.videoUrl && ["pending", "expired"].includes(d.status)) kb.text("Retry Cinematic Desk", `deskRetry:${d.id}`).row();
+  if (d.status !== "approved" && d.look === "classic" && d.variants[d.chosen]?.asset?.kind === "reel") kb.text("Classic · Change style", `style:${d.id}`).row();
+  if (d.variants.length > 1) d.variants.forEach((_, i) => kb.text(i === d.chosen && !d.editedText ? `• ${i + 1} •` : `${i + 1}`, `pk:${d.id}:${i}`));
   const where = d.destinations?.map(s => SERVICE_NAMES[s]).join(", ") ?? "Account defaults";
-  kb.row().text(`📍 ${where}`, `where:${d.id}`).text("🔀 Other account", `mv:${d.id}`);
+  if (d.variants.length > 1) kb.row();
+  kb.text(`📍 ${where}`, `where:${d.id}`).text("🔀 Other account", `mv:${d.id}`);
   kb.row()
     .text("✅ Approve", `ap:${d.id}`)
     .text("⚡ Post now", `pn:${d.id}`)

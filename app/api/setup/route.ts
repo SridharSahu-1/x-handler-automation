@@ -9,6 +9,10 @@ import { MENU } from "@/lib/telegram/commands";
 export async function GET(req: Request) {
   if (!isCronAuthorized(req)) return new Response("unauthorized", { status: 401 });
   const api = new Api(process.env.TELEGRAM_BOT_TOKEN!);
+  if (new URL(req.url).searchParams.get("menu") === "1") {
+    await api.setMyCommands(MENU);
+    return Response.json({ ok: true });
+  }
   const base = process.env.APP_URL ?? new URL(req.url).origin;
   await api.setWebhook(`${base}/api/telegram`, {
     secret_token: process.env.TELEGRAM_WEBHOOK_SECRET,

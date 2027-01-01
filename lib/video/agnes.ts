@@ -1,4 +1,5 @@
-import { optionalEnv } from "../env";
+import { account, accounts, jobOwner, jobRef, metric, type Account } from "../api-accounts";
+import { trackedFetch } from "../usage";
 
 // Agnes Video 2.5 Flash: turns a still of our own characters into a few seconds of them moving. Free for now, and
 // its queue is often full, so every caller has to be able to go on without it.
@@ -8,10 +9,10 @@ const MODEL = "agnes-video-2.5-flash";
 
 export type ClipState = { state: "pending" } | { state: "done"; url: string } | { state: "failed"; why: string };
 
-async function call(path: string, body?: unknown): Promise<{ status: number; data: Record<string, unknown>; text: string }> {
-  const res = await fetch(`${API}${path}`, {
+async function call(a: Account, path: string, body?: unknown): Promise<{ status: number; data: Record<string, unknown>; text: string }> {
+  const res = await trackedFetch(metric("agnes", a.slot))(`${API}${path}`, {
     method: body ? "POST" : "GET",
-    headers: { Authorization: `Bearer ${optionalEnv("AGNES_API_KEY")}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${a.key}`, "Content-Type": "application/json" },
     ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(60_000),
   });
@@ -21,20 +22,23 @@ async function call(path: string, body?: unknown): Promise<{ status: number; dat
   return { status: res.status, data, text: text.slice(0, 300) };
 }
 
-export const canFilm = () => !!optionalEnv("AGNES_API_KEY");
+export const canFilm = () => !!accounts("agnes").length;
 
 /** Asks for a clip that starts on `frame` (an https or data URL). Null when the service is too busy: ask again later. */
 export async function startClip(input: { prompt: string; seconds: number; frame: string }): Promise<string | null> {
   // No aspect_ratio: this mode refuses it and follows the picture.
-  const { status, data, text } = await call("/v1/videos", { model: MODEL, mode: "keyframe", size: "720P", prompt: input.prompt, seconds: String(Math.min(12, Math.max(4, Math.ceil(input.seconds)))), first_frame: input.frame });
+  const a = account("agnes");
+  if (!a) return null;
+  const { status, data, text } = await call(a, "/v1/videos", { model: MODEL, mode: "keyframe", size: "720P", prompt: input.prompt, seconds: String(Math.min(12, Math.max(4, Math.ceil(input.seconds)))), first_frame: input.frame });
   if (status === 429 || status >= 500) return null;
   const id = data.video_id;
   if (status !== 200 || typeof id !== "string") throw new Error(`Agnes: HTTP ${status} ${text}`);
-  return id;
+  return jobRef(a.slot, id);
 }
 
 export async function checkClip(id: string): Promise<ClipState> {
-  const { status, data, text } = await call(`/agnesapi?video_id=${encodeURIComponent(id)}&model_name=${MODEL}`);
+  const job = jobOwner("agnes", id);
+  const { status, data, text } = await call(job.owner!, `/agnesapi?video_id=${encodeURIComponent(job.id)}&model_name=${MODEL}`);
   if (status === 429 || status >= 500) return { state: "pending" };
   if (status !== 200) return { state: "failed", why: `HTTP ${status} ${text}` };
   if (data.status === "completed") return typeof data.url === "string" && data.url.startsWith("https://") ? { state: "done", url: data.url } : { state: "failed", why: "finished without a video" };

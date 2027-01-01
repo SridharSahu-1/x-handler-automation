@@ -25,6 +25,7 @@ describe("asking for AI shots", () => {
     expect(body).not.toHaveProperty("aspect_ratio");
   });
   it("tells a full queue from a refusal", async () => {
+    vi.stubEnv("AGNES_API_KEY", "test");
     const { startClip, checkClip } = await import("@/lib/video/agnes");
     vi.stubGlobal("fetch", reply(503, { code: "video_queue_full" }));
     expect(await startClip({ prompt: "p", seconds: 5, frame: "f" })).toBeNull();

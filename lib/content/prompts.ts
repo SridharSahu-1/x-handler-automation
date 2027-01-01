@@ -91,6 +91,7 @@ export const FORMAT_GUIDES: Record<Format, string> = {
 
 /** What the chosen look adds to the reel guide above. */
 export const LOOK_NOTES: Record<Look, string> = {
+  desk: "\nWrite an explainer for a cinematic laptop demonstration. Give each beat a specific short label and an actionable spoken line. Keep the hook and closing line brief and use no character dialogue.",
   classic: "", // has a guide of its own: lib/content/classic-guide.ts
   sets: "",
   film: "\n\nTHIS REEL IS ACTED BY 3D CHARACTERS: only write `skit`s, in every variant, even for news (one of them explains it to the other). One woman (`voice` female) and one man (`voice` male) stand in a living room. Pick them from this cast and use the name as the `label`: women `Mummy`, `Riya` (the fun best friend), `Naina` (glamorous, sharp tongue), `Simran` (the festive cousin); men `Aarav` (the son, easygoing), `Kabir` (gym-loving, big talk), `Dev` (the smart techie). The `hook` and the `end` are said by one of these two to the other, in the voice of whoever says it, never narration. They have hands, faces and one phone to show; no other props. Give them strong, changing feelings.",

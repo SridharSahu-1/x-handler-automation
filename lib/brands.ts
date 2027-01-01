@@ -18,7 +18,7 @@ export const NO_CHANNEL = "none";
 
 /** info: researched posts and reels about its topics. fiction: invented scenes, nothing looked up. */
 export const KINDS = {
-  info: { name: "Information & news", about: "researched posts and reels about topics you choose", looks: ["classic", "sets", "film", "pixel"] },
+  info: { name: "Information & news", about: "researched posts and reels about topics you choose", looks: ["classic", "desk", "sets", "film", "pixel"] },
   fiction: { name: "Comedy & stories", about: "invented scenes between characters, no news", looks: ["pixel", "sets", "film"] },
 } as const satisfies Record<string, { name: string; about: string; looks: readonly Look[] }>;
 export type Kind = keyof typeof KINDS;
@@ -140,3 +140,12 @@ export const COMEDY_THEMES: readonly string[] = [
     "the group trip where only two people show up", "Boss wants everyone to 'be like a family'", "coming home late and Mummy is sitting in the dark", "the first day of the new diet at a chai stall", "Papa refuses to ask for directions",
   ];
 export const themesOf = (x: BrandSettings): readonly string[] => (x.topics.length ? x.topics : COMEDY_THEMES);
+
+/** Resolve account defaults against the channels available for this draft's media. */
+export function defaultNetworks(s: Accounts & { crossPostThreads: boolean; crossPostInstagram: boolean }, brand: Brand, video: boolean, options: Service[]) {
+  const account = brandSettings(s, brand);
+  const usual = video ? account.reels : account.posts;
+  return options.filter(n => brand === MAIN
+    ? n === "twitter" || (n === "threads" ? s.crossPostThreads : video && s.crossPostInstagram)
+    : usual.includes(n));
+}

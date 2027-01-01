@@ -4,6 +4,7 @@ import type { Direction } from "../video/pixel/board";
 import type { LookConfig, StudioKind } from "../studio/types";
 import {
   pgTable,
+  customType,
   primaryKey,
   serial,
   text,
@@ -376,4 +377,38 @@ export const studioLooks = pgTable("studio_looks", {
   config: jsonb("config").$type<LookConfig>().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+export const renderDevices = pgTable("render_devices", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  kind: text("kind").notNull(),
+  credential: text("credential").notNull().unique(),
+  pairUntil: timestamp("pair_until"),
+  enabled: boolean("enabled").notNull().default(true),
+  seen: timestamp("seen"),
+});
+
+export const renderJobs = pgTable("render_jobs", {
+  id: serial("id").primaryKey(),
+  request: text("request").notNull().unique(),
+  draftId: integer("draft_id").notNull().references(() => drafts.id, { onDelete: "cascade" }),
+  fingerprint: text("fingerprint").notNull(),
+  payload: jsonb("payload").$type<import("../render/protocol").Payload>(),
+  device: integer("device"),
+  lease: text("lease"),
+  until: timestamp("until"),
+  deadline: timestamp("deadline").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  percent: integer("percent").notNull().default(0),
+  result: jsonb("result").$type<import("../render/protocol").Result>(),
+  finished: timestamp("finished"),
+});
+
+const binary = customType<{ data: Uint8Array }>({ dataType: () => "bytea" });
+
+export const workerPackages = pgTable("worker_packages", {
+  sha256: text("sha256").primaryKey(),
+  archive: binary("archive").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
 });

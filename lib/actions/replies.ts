@@ -6,7 +6,7 @@ import { writerContext } from "../content/voice";
 import { exaPosts } from "../research/exa";
 import { hasMonid, xSearch } from "../research/monid";
 import { publicCounts } from "../publisher/syndication";
-import { optionalEnv } from "../env";
+import { accounts } from "../api-accounts";
 import { REPLY_SYSTEM, REPLY_MODES, COMBATIVE_OPENER, HINGLISH_NOTE, type ReplyMode } from "../content/prompts";
 import { slopViolations } from "../content/rules";
 import { getSettings } from "../settings";
@@ -208,7 +208,7 @@ export async function generateReplySuggestions(): Promise<number> {
 }
 
 /** Whether fresh posts can be found without the X API. */
-export const canSearchPosts = () => hasMonid() || !!(optionalEnv("EXA_API_KEY") || optionalEnv("TAVILY_API_KEY"));
+export const canSearchPosts = () => hasMonid() || !!(accounts("exa").length || accounts("tavily").length);
 
 /** Commenters on your own posts are your people: always warm, never a debate. */
 const COMMENT_NOTE =
