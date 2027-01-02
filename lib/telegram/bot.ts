@@ -687,7 +687,7 @@ export function getBot() {
   });
 
   bot.on("callback_query:data", async (ctx) => {
-    const [kind, a, b] = ctx.callbackQuery.data.split(":");
+    const [kind, a, b, c] = ctx.callbackQuery.data.split(":");
     const id = Number(a);
     let answer = "";
     try {
@@ -757,25 +757,50 @@ export function getBot() {
             const selected = SERVICES.filter(s => b?.includes(String(SERVICES.indexOf(s))));
             answer = await setDestinations(id, b === "default" ? null : selected);
             if (answer !== "Destinations saved.") break;
-            await ctx.editMessageReplyMarkup({ reply_markup: draftKeyboard((await getDraft(id))!) });
+            const updated = (await getDraft(id))!;
+            const origin = Number(c);
+            if (origin > 0 && ctx.chat) {
+              await ctx.api.editMessageReplyMarkup(ctx.chat.id, origin, { reply_markup: draftKeyboard(updated) });
+            }
+            const s = await getSettings();
+            const current = updated.destinations ?? defaultNetworks(s, updated.brand, !!updated.variants[updated.chosen]?.videoUrl, choices);
+            const targets = current.map(n => SERVICE_NAMES[n]).join(" + ") || "No networks selected";
+            await ctx.editMessageText(
+              `✅ <b>Destinations saved</b>\nAccount: <b>${escapeHtml(brandName(s, updated.brand))}</b>\nPost to: <b>${escapeHtml(targets)}</b>\n\nReview the draft card and tap Approve or Post now.`,
+              { parse_mode: "HTML" },
+            );
             break;
           }
           const defaults = defaultNetworks(await getSettings(), d.brand, !!d.variants[d.chosen]?.videoUrl, choices);
-          const names = defaults.map(n => SERVICE_NAMES[n]).join(" + ");
+          const s = await getSettings();
+          const account = brandName(s, d.brand);
+          const shortAccount = account.length > 30 ? `${account.slice(0, 29)}…` : account;
+          const current = d.destinations ?? defaults;
+          const currentNames = current.map(n => SERVICE_NAMES[n]).join(" + ") || "No networks selected";
+          const origin = ctx.callbackQuery.message?.message_id ?? 0;
           const kb = new InlineKeyboard();
-          if (names) kb.text(`Defaults · ${names}`, `dest:${id}:default`).row();
+          if (defaults.length) kb.text(`${d.destinations === null ? "✅ " : ""}Use account defaults · ${defaults.map(n => SERVICE_NAMES[n]).join(" + ")}`, `dest:${id}:default:${origin}`).row();
           for (let mask = 1; mask < 2 ** choices.length; mask++) {
             const selected = choices.filter((_, i) => mask & (1 << i));
             const codes = selected.map(s => SERVICES.indexOf(s)).join("");
-            kb.text(selected.map(s => SERVICE_NAMES[s]).join(" + "), `dest:${id}:${codes}`).row();
+            const active = d.destinations !== null && selected.length === current.length && selected.every((n, i) => n === current[i]);
+            const target = selected.map(n => SERVICE_NAMES[n]).join(" + ");
+            kb.text(`${active ? "✅ " : ""}${target} · ${shortAccount}`, `dest:${id}:${codes}:${origin}`).row();
           }
-          kb.text("Back", `back:${id}`);
-          await ctx.editMessageReplyMarkup({ reply_markup: kb });
+          kb.text("Back to draft", `back:${id}:${origin}`);
+          await ctx.reply(
+            `📍 <b>Choose where to post</b>\nDraft #${id}\nAccount: <b>${escapeHtml(account)}</b>\nCurrently selected: <b>${escapeHtml(currentNames)}</b>\n\n${choices.length ? "Each option posts to the channel(s) assigned to this account. Switching accounts resets these destinations." : "No connected publishing channels are assigned to this account yet. Connect one in Dashboard → Accounts, then try again."}`,
+            { parse_mode: "HTML", reply_markup: kb },
+          );
           break;
         }
         case "back": {
           const d = await getDraft(id);
-          if (d && canReviewDraft(d.status)) await ctx.editMessageReplyMarkup({ reply_markup: draftKeyboard(d) });
+          if (d && canReviewDraft(d.status)) {
+            const origin = Number(c);
+            if (origin > 0 && ctx.chat) await ctx.api.editMessageReplyMarkup(ctx.chat.id, origin, { reply_markup: draftKeyboard(d) });
+            await ctx.editMessageText(`Back to Draft #${id} · <b>${escapeHtml(brandName(await getSettings(), d.brand))}</b>. Choose destinations from the draft card when you're ready.`, { parse_mode: "HTML" });
+          }
           break;
         }
         case "mv": {

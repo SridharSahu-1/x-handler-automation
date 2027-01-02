@@ -37,9 +37,9 @@ export function draftKeyboard(d: typeof drafts.$inferSelect) {
   if (d.look === "desk" && !d.variants[d.chosen]?.videoUrl && ["pending", "expired"].includes(d.status)) kb.text("Retry Cinematic Desk", `deskRetry:${d.id}`).row();
   if (d.status !== "approved" && d.look === "classic" && d.variants[d.chosen]?.asset?.kind === "reel") kb.text("Classic · Change style", `style:${d.id}`).row();
   if (d.variants.length > 1) d.variants.forEach((_, i) => kb.text(i === d.chosen && !d.editedText ? `• ${i + 1} •` : `${i + 1}`, `pk:${d.id}:${i}`));
-  const where = d.destinations?.map(s => SERVICE_NAMES[s]).join(", ") ?? "Account defaults";
   if (d.variants.length > 1) kb.row();
-  kb.text(`📍 ${where}`, `where:${d.id}`).text("🔀 Other account", `mv:${d.id}`);
+  const destinations = d.destinations?.map(s => SERVICE_NAMES[s]).join(" + ");
+  kb.text(`📍 ${destinations || "Choose destinations"}`, `where:${d.id}`).text("🔀 Switch account", `mv:${d.id}`);
   kb.row()
     .text("✅ Approve", `ap:${d.id}`)
     .text("⚡ Post now", `pn:${d.id}`)
